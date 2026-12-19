@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager};
 use crate::{
     config::Config,
     extensions::AnyhowErrorToStringChain,
-    hitomi::{self, Suggestion},
+    hitomi::{self, GalleryFiles, Suggestion},
     types::{Comic, ProxyMode, SearchResult},
     utils::get_app_handle,
 };
@@ -141,11 +141,8 @@ impl HitomiClient {
     }
 
     pub async fn get_cover_data(&self, cover_url: &str) -> anyhow::Result<Bytes> {
-        let request = self
-            .cover_client
-            .read()
-            .get(cover_url)
-            .header("referer", "https://hitomi.la/");
+        let client = self.cover_client.read().clone();
+        let request = client.get(cover_url).header("referer", "https://hitomi.la/");
         let http_resp = request.send().await?;
         // check http response status code
         let status = http_resp.status();
@@ -155,6 +152,84 @@ impl HitomiClient {
         }
         let cover_data = http_resp.bytes().await?;
         Ok(cover_data)
+    }
+
+    pub async fn get_preview_image_data(
+        &self,
+        gallery_id: i32,
+        file: &GalleryFiles,
+        thumbnail: bool,
+    ) -> anyhow::Result<Bytes> {
+        let url = if thumbnail {
+            hitomi::url_from_url_from_hash(
+                gallery_id,
+                file,
+                Some("webpbigtn"),
+                Some("webp"),
+                Some("tn"),
+            )
+            .await
+            .context("Failed to get thumbnail url")?
+        } else {
+            hitomi::image_url_from_image(gallery_id, file, hitomi::Ext::Webp)
+                .await
+                .context("Failed to get preview image url")?
+        };
+        self.get_cover_data(&url).await
+    }
+
+    pub async fn fetch_tag_translation_db(&self) -> anyhow::Result<String> {
+        const URLS: [&str; 3] = [
+            "https://github.com/EhTagTranslation/Database/releases/latest/download/db.text.json",
+            "https://ghp.ci/https://github.com/EhTagTranslation/Database/releases/latest/download/db.text.json",
+            "https://hub.gitmirror.com/https://github.com/EhTagTranslation/Database/releases/latest/download/db.text.json",
+        ];
+
+        let client = self.cover_client.read().clone();
+        let mut last_err: Option<anyhow::Error> = None;
+
+        for url in URLS {
+            let resp = match client.get(url).timeout(Duration::from_secs(20)).send().await {
+                Ok(resp) => resp,
+                Err(err) => {
+                    tracing::warn!("Failed to request tag translation db from `{url}`: {err}");
+                    last_err = Some(err.into());
+                    continue;
+                }
+            };
+
+            let status = resp.status();
+            if status != StatusCode::OK {
+                tracing::warn!(
+                    "Unexpected status code `{status}` when fetching tag translation db from `{url}`"
+                );
+                last_err = Some(anyhow!("Unexpected status code ({status}) from `{url}`"));
+                continue;
+            }
+
+            let body = match resp.text().await {
+                Ok(body) => body,
+                Err(err) => {
+                    tracing::warn!("Failed to read tag translation db body from `{url}`: {err}");
+                    last_err = Some(err.into());
+                    continue;
+                }
+            };
+
+            let is_valid = serde_json::from_str::<serde_json::Value>(&body)
+                .ok()
+                .and_then(|v| v.get("data").map(|d| d.is_array()))
+                .unwrap_or(false);
+
+            if is_valid {
+                return Ok(body);
+            }
+
+            tracing::warn!("Invalid tag translation db format received from `{url}`");
+            last_err = Some(anyhow!("Invalid tag translation db format from `{url}`"));
+        }
+
+        Err(last_err.unwrap_or_else(|| anyhow!("Failed to fetch tag translation db from all mirrors")))
     }
 }
 

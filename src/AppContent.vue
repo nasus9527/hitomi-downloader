@@ -12,6 +12,7 @@ import ComicPane from './panes/ComicPane.vue'
 import DownloadingPane from './panes/DownloadingPane.vue'
 import { PhClockCounterClockwise, PhInfo, PhTranslate } from '@phosphor-icons/vue'
 import { locales } from './locales'
+import { loadTagTranslationDb } from './utils/tagTranslation.ts'
 
 const { t, locale } = useI18n()
 const store = useStore()
@@ -48,6 +49,10 @@ onMounted(async () => {
   }
   // get the configuration
   store.config = await commands.getConfig()
+  // load EhTagTranslation dictionary asynchronously when enabled
+  if (store.enableTagTranslation) {
+    loadTagTranslationDb(false)
+  }
   // check the logs directory size
   const result = await commands.getLogsDirSize()
   if (result.status === 'error') {

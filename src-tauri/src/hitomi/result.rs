@@ -66,9 +66,11 @@ pub async fn do_search(query: String, sort_by_popularity: bool) -> anyhow::Resul
     );
     let mut results = results?;
 
+    let mut initialized = !results.is_empty();
     for new_results in positive_results {
-        if results.is_empty() {
+        if !initialized {
             results = new_results;
+            initialized = true;
         } else {
             results.retain(|id| new_results.contains(id));
         }

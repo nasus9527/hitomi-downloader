@@ -1,0 +1,64 @@
+name: "Build Windows"
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+  workflow_dispatch:
+
+env:
+  REPO_NAME: hitomi-downloader
+
+jobs:
+  windows-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get version number
+        id: get_version
+        shell: bash
+        run: |
+          VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Setup node
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Install frontend dependencies
+        run: pnpm install
+
+      - name: Build tauri app
+        uses: tauri-apps/tauri-action@v0
+
+      - name: Package Windows artifacts
+        shell: bash
+        env:
+          VERSION: ${{ steps.get_version.outputs.VERSION }}
+        run: |
+          mkdir -p artifacts
+          cp "src-tauri/target/release/bundle/nsis/${REPO_NAME}_${VERSION}_x64-setup.exe" "artifacts/${REPO_NAME}_${VERSION}_windows_x64.exe"
+          cd src-tauri/target/release
+          7z a -tzip "../../../artifacts/${REPO_NAME}_${VERSION}_windows_x64_portable.zip" "${REPO_NAME}.exe"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hitomi-downloader-windows
+          path: artifacts/*

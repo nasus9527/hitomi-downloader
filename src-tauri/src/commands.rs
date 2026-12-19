@@ -1,9 +1,10 @@
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{anyhow, Context};
 use indexmap::IndexMap;
 use parking_lot::RwLock;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use walkdir::WalkDir;
 
@@ -13,7 +14,7 @@ use crate::{
     errors::{CommandError, CommandResult},
     export,
     extensions::AnyhowErrorToStringChain,
-    hitomi::Suggestion,
+    hitomi::{GalleryFiles, Suggestion},
     hitomi_client::HitomiClient,
     logger,
     types::{Comic, SearchResult},
@@ -404,4 +405,78 @@ pub fn get_synced_comic(app: AppHandle, mut comic: Comic) -> CommandResult<Comic
     })?;
 
     Ok(comic)
+}
+
+#[allow(clippy::needless_pass_by_value)]
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn get_preview_image_data(
+    hitomi_client: State<'_, HitomiClient>,
+    gallery_id: i32,
+    file: GalleryFiles,
+    thumbnail: bool,
+) -> CommandResult<Vec<u8>> {
+    let data = hitomi_client
+        .get_preview_image_data(gallery_id, &file, thumbnail)
+        .await
+        .map_err(|err| CommandError::from("Failed to get preview image", err))?;
+    Ok(data.to_vec())
+}
+
+#[allow(clippy::needless_pass_by_value)]
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn get_tag_translation_db(
+    app: AppHandle,
+    hitomi_client: State<'_, HitomiClient>,
+    force_refresh: bool,
+) -> CommandResult<String> {
+    const CACHE_TTL: Duration = Duration::from_secs(86400);
+
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .context("Failed to get app_data_dir")
+        .map_err(|err| CommandError::from("Failed to fetch tag translation db", err))?;
+    let cache_path = app_data_dir.join("ehtag_db.json");
+
+    if !force_refresh && cache_path.exists() {
+        let is_fresh = std::fs::metadata(&cache_path)
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+            .map(|age| age < CACHE_TTL)
+            .unwrap_or(false);
+
+        if is_fresh {
+            if let Ok(cached) = std::fs::read_to_string(&cache_path) {
+                tracing::debug!("Loaded tag translation db from cache");
+                return Ok(cached);
+            }
+        }
+    }
+
+    match hitomi_client.fetch_tag_translation_db().await {
+        Ok(body) => {
+            if let Err(err) = std::fs::write(&cache_path, &body) {
+                tracing::warn!(
+                    "Failed to write tag translation db cache to `{}`: {err}",
+                    cache_path.display()
+                );
+            }
+            tracing::debug!("Fetched and cached tag translation db");
+            Ok(body)
+        }
+        Err(err) => {
+            if cache_path.exists() {
+                if let Ok(cached) = std::fs::read_to_string(&cache_path) {
+                    tracing::warn!(
+                        "Failed to refresh tag translation db, falling back to stale cache: {err}"
+                    );
+                    return Ok(cached);
+                }
+            }
+            Err(CommandError::from("Failed to fetch tag translation db", err))
+        }
+    }
 }

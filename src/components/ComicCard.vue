@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { Comic, commands } from '../bindings.ts'
 import { useStore } from '../store.ts'
 import { useI18n } from '../utils.ts'
 import DownloadButton from './DownloadButton.vue'
 import { PhArrowClockwise } from '@phosphor-icons/vue'
+import { translateTag } from '../utils/tagTranslation.ts'
+
+const MAX_COLLAPSED_TAGS = 10
 
 const { t } = useI18n()
 
@@ -16,6 +19,28 @@ const props = defineProps<{
 const store = useStore()
 
 const cover = computed<string | undefined>(() => store.covers.get(props.comic.id))
+const tagsExpanded = ref<boolean>(false)
+
+const visibleTags = computed(() => {
+  if (tagsExpanded.value || props.comic.tags.length <= MAX_COLLAPSED_TAGS) {
+    return props.comic.tags
+  }
+  return props.comic.tags.slice(0, MAX_COLLAPSED_TAGS)
+})
+
+const hiddenTagCount = computed(() => Math.max(0, props.comic.tags.length - MAX_COLLAPSED_TAGS))
+
+function getTagNamespace(female: number, male: number): string {
+  return female !== 0 ? 'female' : male !== 0 ? 'male' : 'tag'
+}
+
+function getTagTooltip(namespace: string, raw: string): string {
+  const info = translateTag(namespace, raw)
+  if (!info.translated && !info.intro) {
+    return ''
+  }
+  return info.intro ? `${info.original} - ${info.intro}` : info.original
+}
 
 onMounted(() => {
   if (cover.value !== undefined) {
@@ -68,49 +93,72 @@ async function showComicDownloadDirInFileManager() {
           class="font-bold text-xl line-clamp-2 cursor-pointer transition-colors duration-200 hover:text-blue-5"
           v-html="comic.title"
           @click="pickComic" />
-        <div class="flex items-center gap-col-1">
+        <div class="flex items-start gap-1 flex-wrap">
           <div class="whitespace-nowrap">{{ t('common.artist') }}</div>
           <n-button
             v-for="(artist, index) in comic.artists"
             :key="index"
             size="tiny"
-            @click="search(`artist:${artist.replace(' ', '_')}`, 1)">
+            @click="search(`artist:${artist.replace(/\s+/g, '_')}`, 1)">
             {{ artist }}
           </n-button>
         </div>
-        <div class="flex items-center gap-col-1">
+        <div v-if="comic.parodys.length > 0" class="flex items-start gap-1 flex-wrap">
           <div class="whitespace-nowrap">{{ t('common.series') }}</div>
-          <n-button
-            v-for="(series, index) in comic.parodys"
-            :key="index"
-            size="tiny"
-            @click="search(`series:${series.replace(' ', '_')}`, 1)">
-            {{ series }}
-          </n-button>
+          <n-tooltip v-for="(series, index) in comic.parodys" :key="index" :disabled="!getTagTooltip('parody', series)">
+            <template #trigger>
+              <n-button size="tiny" @click="search(`series:${series.replace(/\s+/g, '_')}`, 1)">
+                {{ translateTag('parody', series).name }}
+              </n-button>
+            </template>
+            {{ getTagTooltip('parody', series) }}
+          </n-tooltip>
         </div>
-        <div class="flex items-center gap-col-1">
+        <div class="flex items-center gap-1 flex-wrap">
           <div class="whitespace-nowrap">{{ t('common.type') }}</div>
-          <n-button size="tiny" @click="search(`type:${comic.type.replace(' ', '_')}`, 1)">
-            {{ comic.type }}
-          </n-button>
-        </div>
-        <div class="flex items-center gap-col-1">
-          <div class="whitespace-nowrap">{{ t('common.language') }}</div>
+          <n-tooltip :disabled="!getTagTooltip('type', comic.type)">
+            <template #trigger>
+              <n-button size="tiny" @click="search(`type:${comic.type.replace(/\s+/g, '_')}`, 1)">
+                {{ translateTag('type', comic.type).name }}
+              </n-button>
+            </template>
+            {{ getTagTooltip('type', comic.type) }}
+          </n-tooltip>
+          <span class="whitespace-nowrap ml-2">{{ t('common.language') }}</span>
           <n-button
             v-if="comic.language !== ''"
             size="tiny"
-            @click="search(`language:${comic.language.replace(' ', '_')}`, 1)">
+            @click="search(`language:${comic.language.replace(/\s+/g, '_')}`, 1)">
             {{ comic.languageLocalname }}
           </n-button>
         </div>
-        <div class="flex items-center gap-col-1">
+        <div v-if="comic.tags.length > 0" class="flex items-start gap-1 flex-wrap">
           <div class="whitespace-nowrap">{{ t('common.tag') }}</div>
-          <n-button
-            v-for="({ tag, female, male }, index) in comic.tags"
+          <n-tooltip
+            v-for="({ tag, female, male }, index) in visibleTags"
             :key="index"
+            :disabled="!getTagTooltip(getTagNamespace(female, male), tag)">
+            <template #trigger>
+              <n-button
+                size="tiny"
+                :color="female !== 0 ? '#F472B6' : male !== 0 ? '#60A5FA' : undefined"
+                @click="search(`${getTagNamespace(female, male)}:${tag.replace(/\s+/g, '_')}`, 1)">
+                {{ translateTag(getTagNamespace(female, male), tag).name }}
+              </n-button>
+            </template>
+            {{ getTagTooltip(getTagNamespace(female, male), tag) }}
+          </n-tooltip>
+          <n-button
+            v-if="hiddenTagCount > 0"
             size="tiny"
-            @click="search(`${female !== 0 ? 'female' : male !== 0 ? 'male' : 'tag'}:${tag.replace(' ', '_')}`, 1)">
-            {{ tag }}
+            text
+            type="primary"
+            @click="tagsExpanded = !tagsExpanded">
+            {{
+              tagsExpanded
+                ? t('search_pane.collapse_tags')
+                : t('search_pane.expand_tags', { count: hiddenTagCount })
+            }}
           </n-button>
         </div>
         <div class="flex items-center gap-col-1">
