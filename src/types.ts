@@ -14,6 +14,7 @@ export type BrowseSearchEntry = {
   pageNum: number
   searchResult?: SearchResult
   scrollTop: number
+  needsHydrate?: boolean
 }
 
 export type BrowseComicEntry = {

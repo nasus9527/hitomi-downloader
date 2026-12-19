@@ -48,6 +48,25 @@ pub struct DownloadManager {
     img_sem: Arc<RwLock<Arc<Semaphore>>>,
     byte_per_sec: Arc<AtomicU64>,
     download_tasks: Arc<RwLock<HashMap<i32, DownloadTask>>>,
+    queue_file: Option<PathBuf>,
+    persist_lock: Arc<parking_lot::Mutex<()>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoredDownloadTask {
+    pub state: DownloadTaskState,
+    pub comic: Comic,
+    pub downloaded_img_count: u32,
+    pub total_img_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedDownloadTask {
+    comic: Comic,
+    state: DownloadTaskState,
+    total_img_count: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -62,14 +81,21 @@ pub enum DownloadTaskState {
 
 impl DownloadManager {
     pub fn new(app: &AppHandle) -> Self {
-        let (comic_concurrency, img_concurrency) = {
+        let (comic_concurrency, img_concurrency, download_format) = {
             let config = app.state::<RwLock<Config>>();
             let config = config.read();
             (
                 config.comic_concurrency.clamp(1, 6),
                 config.img_concurrency.clamp(2, 24),
+                config.download_format,
             )
         };
+
+        let queue_file = app
+            .path()
+            .app_data_dir()
+            .ok()
+            .map(|dir| dir.join("download_queue.json"));
 
         let manager = DownloadManager {
             app: app.clone(),
@@ -77,11 +103,178 @@ impl DownloadManager {
             img_sem: Arc::new(RwLock::new(Arc::new(Semaphore::new(img_concurrency)))),
             byte_per_sec: Arc::new(AtomicU64::new(0)),
             download_tasks: Arc::new(RwLock::new(HashMap::new())),
+            queue_file,
+            persist_lock: Arc::new(parking_lot::Mutex::new(())),
         };
 
+        manager.restore_persisted_tasks(download_format);
         tauri::async_runtime::spawn(manager.clone().emit_download_speed_loop());
 
         manager
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn restore_persisted_tasks(&self, download_format: DownloadFormat) {
+        let Some(ref queue_file) = self.queue_file else {
+            return;
+        };
+        if !queue_file.exists() {
+            return;
+        }
+        let Ok(content) = std::fs::read_to_string(queue_file) else {
+            return;
+        };
+        let Ok(persisted) = serde_json::from_str::<Vec<PersistedDownloadTask>>(&content) else {
+            tracing::warn!("Failed to parse download queue file `{}`", queue_file.display());
+            return;
+        };
+
+        let ext = download_format.to_extension();
+        let mut restored_count = 0usize;
+
+        for item in persisted {
+            if matches!(
+                item.state,
+                DownloadTaskState::Completed | DownloadTaskState::Cancelled
+            ) {
+                continue;
+            }
+            let mut comic = item.comic;
+            if comic.comic_download_dir.is_none() {
+                if comic.update_dir_name_fields_by_fmt(&self.app).is_err() {
+                    continue;
+                }
+            }
+
+            let existing_count = comic
+                .get_temp_download_dir()
+                .ok()
+                .and_then(|dir| std::fs::read_dir(dir).ok())
+                .map(|entries| {
+                    entries
+                        .filter_map(Result::ok)
+                        .filter(|entry| {
+                            entry
+                                .path()
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .map(|e| e.eq_ignore_ascii_case(ext))
+                                .unwrap_or(false)
+                        })
+                        .count() as u32
+                })
+                .unwrap_or(0);
+
+            let total_count = if item.total_img_count > 0 {
+                item.total_img_count
+            } else {
+                comic.files.len() as u32
+            };
+            let initial_state = if item.state == DownloadTaskState::Failed {
+                DownloadTaskState::Failed
+            } else {
+                DownloadTaskState::Paused
+            };
+
+            let id = comic.id;
+            let task = DownloadTask::new_with_manager(
+                self.app.clone(),
+                self.clone(),
+                comic,
+                initial_state,
+                existing_count.min(total_count),
+                total_count,
+                download_format,
+            );
+
+            if initial_state == DownloadTaskState::Paused {
+                tauri::async_runtime::spawn(task.clone().process(false));
+            }
+            self.download_tasks.write().insert(id, task);
+            restored_count += 1;
+        }
+
+        if restored_count > 0 {
+            tracing::info!(restored_count, "Restored uncompleted download tasks from queue");
+        }
+    }
+
+    pub fn persist_queue(&self) {
+        let Some(ref queue_file) = self.queue_file else {
+            return;
+        };
+        let _guard = self.persist_lock.lock();
+        let items: Vec<PersistedDownloadTask> = {
+            let tasks = self.download_tasks.read();
+            tasks
+                .values()
+                .filter_map(|task| {
+                    let state = *task.state_sender.borrow();
+                    if matches!(
+                        state,
+                        DownloadTaskState::Completed | DownloadTaskState::Cancelled
+                    ) {
+                        return None;
+                    }
+                    let total = task.total_img_count.load(Ordering::Relaxed);
+                    Some(PersistedDownloadTask {
+                        comic: task.comic.as_ref().clone(),
+                        state,
+                        total_img_count: if total > 0 {
+                            total
+                        } else {
+                            #[allow(clippy::cast_possible_truncation)]
+                            {
+                                task.comic.files.len() as u32
+                            }
+                        },
+                    })
+                })
+                .collect()
+        };
+
+        if let Some(parent) = queue_file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let Ok(json) = serde_json::to_string_pretty(&items) else {
+            return;
+        };
+        let tmp_path = queue_file.with_extension("json.tmp");
+        if std::fs::write(&tmp_path, json).is_ok() {
+            if let Err(err) = std::fs::rename(&tmp_path, queue_file) {
+                tracing::warn!("Failed to replace download queue file: {err}");
+            }
+        }
+    }
+
+    pub fn get_uncompleted_tasks(&self) -> Vec<RestoredDownloadTask> {
+        let tasks = self.download_tasks.read();
+        tasks
+            .values()
+            .filter_map(|task| {
+                let state = *task.state_sender.borrow();
+                if matches!(
+                    state,
+                    DownloadTaskState::Completed | DownloadTaskState::Cancelled
+                ) {
+                    return None;
+                }
+                let total = task.total_img_count.load(Ordering::Relaxed);
+                Some(RestoredDownloadTask {
+                    state,
+                    comic: task.comic.as_ref().clone(),
+                    downloaded_img_count: task.downloaded_img_count.load(Ordering::Relaxed),
+                    total_img_count: if total > 0 {
+                        total
+                    } else {
+                        #[allow(clippy::cast_possible_truncation)]
+                        {
+                            task.comic.files.len() as u32
+                        }
+                    },
+                })
+            })
+            .collect()
     }
 
     pub fn reload_concurrency(&self, comic_concurrency: usize, img_concurrency: usize) {
@@ -99,27 +292,33 @@ impl DownloadManager {
     pub fn create_download_task(&self, comic: Comic) -> anyhow::Result<()> {
         use DownloadTaskState::{Downloading, Paused, Pending};
         let id = comic.id;
-        let mut tasks = self.download_tasks.write();
-        if let Some(task) = tasks.get(&id) {
-            // If the task already exists and the state is `Pending`, `Downloading`, or `Paused`, a new task will not be created
-            let state = *task.state_sender.borrow();
-            if matches!(state, Pending | Downloading | Paused) {
-                return Ok(());
+        {
+            let mut tasks = self.download_tasks.write();
+            if let Some(task) = tasks.get(&id) {
+                // If the task already exists and the state is `Pending`, `Downloading`, or `Paused`, a new task will not be created
+                let state = *task.state_sender.borrow();
+                if matches!(state, Pending | Downloading | Paused) {
+                    return Ok(());
+                }
             }
+            let task = DownloadTask::new(self.app.clone(), comic)
+                .context(format!("Failed to create download task with id `{id}`",))?;
+            tauri::async_runtime::spawn(task.clone().process(true));
+            tasks.insert(id, task);
         }
-        let task = DownloadTask::new(self.app.clone(), comic)
-            .context(format!("Failed to create download task with id `{id}`",))?;
-        tauri::async_runtime::spawn(task.clone().process());
-        tasks.insert(id, task);
+        self.persist_queue();
         Ok(())
     }
 
     pub fn pause_download_task(&self, id: i32) -> anyhow::Result<()> {
-        let tasks = self.download_tasks.read();
-        let Some(task) = tasks.get(&id) else {
-            return Err(anyhow!("Can't find download task with id `{id}`"));
-        };
-        task.set_state(DownloadTaskState::Paused);
+        {
+            let tasks = self.download_tasks.read();
+            let Some(task) = tasks.get(&id) else {
+                return Err(anyhow!("Can't find download task with id `{id}`"));
+            };
+            task.set_state(DownloadTaskState::Paused);
+        }
+        self.persist_queue();
         Ok(())
     }
 
@@ -144,16 +343,21 @@ impl DownloadManager {
         if let Some(comic) = comic {
             self.create_download_task(comic)
                 .context(format!("Failed to recreate download task with id `{id}`"))?;
+        } else {
+            self.persist_queue();
         }
         Ok(())
     }
 
     pub fn cancel_download_task(&self, id: i32) -> anyhow::Result<()> {
-        let tasks = self.download_tasks.read();
-        let Some(task) = tasks.get(&id) else {
-            return Err(anyhow!("Can't find download task with id `{id}`"));
-        };
-        task.set_state(DownloadTaskState::Cancelled);
+        {
+            let tasks = self.download_tasks.read();
+            let Some(task) = tasks.get(&id) else {
+                return Err(anyhow!("Can't find download task with id `{id}`"));
+            };
+            task.set_state(DownloadTaskState::Cancelled);
+        }
+        self.persist_queue();
         Ok(())
     }
 
@@ -191,24 +395,47 @@ impl DownloadTask {
         ))?;
 
         let download_manager = app.state::<DownloadManager>().inner().clone();
-        let (state_sender, _) = watch::channel(DownloadTaskState::Pending);
         let download_format = app.state::<RwLock<Config>>().read().download_format;
+        #[allow(clippy::cast_possible_truncation)]
+        let total = comic.files.len() as u32;
 
-        let task = Self {
+        Ok(Self::new_with_manager(
+            app,
+            download_manager,
+            comic,
+            DownloadTaskState::Pending,
+            0,
+            total,
+            download_format,
+        ))
+    }
+
+    fn new_with_manager(
+        app: AppHandle,
+        download_manager: DownloadManager,
+        comic: Comic,
+        initial_state: DownloadTaskState,
+        downloaded_img_count: u32,
+        total_img_count: u32,
+        download_format: DownloadFormat,
+    ) -> Self {
+        let (state_sender, _) = watch::channel(initial_state);
+
+        Self {
             app,
             download_manager,
             comic: Arc::new(comic),
             state_sender,
-            downloaded_img_count: Arc::new(AtomicU32::new(0)),
-            total_img_count: Arc::new(AtomicU32::new(0)),
+            downloaded_img_count: Arc::new(AtomicU32::new(downloaded_img_count)),
+            total_img_count: Arc::new(AtomicU32::new(total_img_count)),
             download_format,
-        };
-
-        Ok(task)
+        }
     }
 
-    async fn process(self) {
-        self.emit_download_task_create_event();
+    async fn process(self, emit_create: bool) {
+        if emit_create {
+            self.emit_download_task_create_event();
+        }
 
         let download_comic_task = self.download_comic();
         tokio::pin!(download_comic_task);
@@ -276,6 +503,10 @@ impl DownloadTask {
             return;
         }
 
+        // Reset counter so already-downloaded files in temp dir are counted exactly once
+        // as each DownloadImgTask checks `save_path.exists()`.
+        self.downloaded_img_count.store(0, Ordering::Relaxed);
+
         let mut join_set = JoinSet::new();
         // create download tasks one by one
         for (i, url) in img_urls.into_iter().enumerate() {
@@ -303,6 +534,7 @@ impl DownloadTask {
             tracing::error!(err_title, message = err_msg);
 
             self.set_state(DownloadTaskState::Failed);
+            self.download_manager.persist_queue();
             self.emit_download_task_update_event();
 
             return;
@@ -323,6 +555,7 @@ impl DownloadTask {
             tracing::error!(err_title, message = string_chain);
 
             self.set_state(DownloadTaskState::Failed);
+            self.download_manager.persist_queue();
             self.emit_download_task_update_event();
 
             return;
@@ -333,6 +566,7 @@ impl DownloadTask {
         tracing::info!(id, comic_title, "Comic downloaded and packed to CBZ successfully");
 
         self.set_state(DownloadTaskState::Completed);
+        self.download_manager.persist_queue();
         self.emit_download_task_update_event();
     }
 

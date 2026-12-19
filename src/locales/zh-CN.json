@@ -164,6 +164,7 @@
   },
   "uncompleted_progresses": {
     "name": "未完成",
+    "resume_all": "全部继续",
     "usage_tips": "左键拖动进行框选，右键打开菜单，双击暂停/继续"
   },
   "completed_progresses": {

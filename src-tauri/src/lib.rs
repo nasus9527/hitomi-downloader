@@ -60,6 +60,7 @@ pub fn run() {
             open_local_file,
             rename_local_file,
             delete_local_file,
+            get_uncompleted_download_tasks,
         ])
         .events(tauri_specta::collect_events![
             LogEvent,

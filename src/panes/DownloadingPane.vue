@@ -34,6 +34,31 @@ const uncompletedCount = computed<number>(
 
 const historyCount = computed<number>(() => store.downloadHistory.length)
 
+function formatIndicator(
+  state: string,
+  downloadedImgCount: number,
+  totalImgCount: number,
+): string {
+  let indicator = ''
+  if (state === 'Pending') {
+    indicator = t('downloading_pane.pending')
+  } else if (state === 'Downloading') {
+    indicator = t('downloading_pane.downloading')
+  } else if (state === 'Paused') {
+    indicator = t('downloading_pane.paused')
+  } else if (state === 'Cancelled') {
+    indicator = t('downloading_pane.cancelled')
+  } else if (state === 'Completed') {
+    indicator = t('downloading_pane.completed')
+  } else if (state === 'Failed') {
+    indicator = t('downloading_pane.failed')
+  }
+  if (totalImgCount !== 0) {
+    indicator += ` ${downloadedImgCount}/${totalImgCount}`
+  }
+  return indicator
+}
+
 onMounted(async () => {
   await events.downloadSpeedEvent.listen(async ({ payload: { speed } }) => {
     downloadSpeed.value = speed
@@ -45,8 +70,9 @@ onMounted(async () => {
 
       store.progresses.set(comic.id, {
         ...data,
-        percentage: 0,
-        indicator: t('downloading_pane.pending'),
+        percentage:
+          data.totalImgCount > 0 ? (data.downloadedImgCount / data.totalImgCount) * 100 : 0,
+        indicator: formatIndicator(data.state, data.downloadedImgCount, data.totalImgCount),
       })
     } else if (event === 'Update') {
       const { comicId, state, downloadedImgCount, totalImgCount } = data
@@ -74,28 +100,22 @@ onMounted(async () => {
       }
 
       progressData.percentage = totalImgCount > 0 ? (downloadedImgCount / totalImgCount) * 100 : 0
-
-      let indicator = ''
-      if (state === 'Pending') {
-        indicator = t('downloading_pane.pending')
-      } else if (state === 'Downloading') {
-        indicator = t('downloading_pane.downloading')
-      } else if (state === 'Paused') {
-        indicator = t('downloading_pane.paused')
-      } else if (state === 'Cancelled') {
-        indicator = t('downloading_pane.cancelled')
-      } else if (state === 'Completed') {
-        indicator = t('downloading_pane.completed')
-      } else if (state === 'Failed') {
-        indicator = t('downloading_pane.failed')
-      }
-      if (totalImgCount !== 0) {
-        indicator += ` ${downloadedImgCount}/${totalImgCount}`
-      }
-
-      progressData.indicator = indicator
+      progressData.indicator = formatIndicator(state, downloadedImgCount, totalImgCount)
     }
   })
+
+  // Restore any interrupted/paused/failed tasks persisted before the last exit
+  const restoredTasks = await commands.getUncompletedDownloadTasks()
+  for (const task of restoredTasks) {
+    if (!store.progresses.has(task.comic.id)) {
+      store.progresses.set(task.comic.id, {
+        ...task,
+        percentage:
+          task.totalImgCount > 0 ? (task.downloadedImgCount / task.totalImgCount) * 100 : 0,
+        indicator: formatIndicator(task.state, task.downloadedImgCount, task.totalImgCount),
+      })
+    }
+  }
 })
 
 async function syncCompletedComic(progressData: ProgressData) {

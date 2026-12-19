@@ -164,6 +164,7 @@
   },
   "uncompleted_progresses": {
     "name": "Downloading",
+    "resume_all": "Resume All",
     "usage_tips": "Drag with left mouse button to select, right click for menu, double click to pause/continue"
   },
   "completed_progresses": {

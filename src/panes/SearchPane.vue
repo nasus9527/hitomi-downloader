@@ -49,6 +49,36 @@ const {
   dropdownY,
 } = useSuggestion()
 
+async function hydrateEntryIfNeeded(tabId: string, entryIndex: number) {
+  const tab = store.getTabById(tabId)
+  const entry = tab?.history[entryIndex]
+  if (!tab || !entry || entry.kind !== 'search') {
+    return
+  }
+  if (!entry.needsHydrate || entry.query.trim() === '' || entry.searchResult !== undefined) {
+    return
+  }
+
+  entry.needsHydrate = false
+  tab.loading = true
+  const result = await commands.search(entry.query, entry.pageNum, false)
+  tab.loading = false
+
+  if (result.status === 'error') {
+    console.warn('Failed to restore search session:', result.error)
+    return
+  }
+
+  store.updateSearchEntryResult(tabId, entryIndex, result.data)
+  if (tabId === store.activeTabId && store.activeTab.historyIndex === entryIndex) {
+    nextTick(() => {
+      if (comicCardContainerRef.value) {
+        comicCardContainerRef.value.scrollTop = entry.scrollTop
+      }
+    })
+  }
+}
+
 function syncLocalStateFromActiveEntry() {
   const entry = activeSearchEntry.value
   if (!entry) {
@@ -56,6 +86,10 @@ function syncLocalStateFromActiveEntry() {
   }
   searchInput.value = entry.query
   currentPage.value = entry.pageNum
+  if (entry.needsHydrate && entry.query.trim() !== '' && entry.searchResult === undefined) {
+    hydrateEntryIfNeeded(store.activeTabId, store.activeTab.historyIndex)
+    return
+  }
   nextTick(() => {
     if (comicCardContainerRef.value) {
       comicCardContainerRef.value.scrollTop = entry.scrollTop

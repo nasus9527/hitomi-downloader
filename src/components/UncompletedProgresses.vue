@@ -219,6 +219,21 @@ function stateToColorClass(state: DownloadTaskState) {
 
   return ''
 }
+
+const hasResumableTasks = computed<boolean>(() =>
+  uncompletedProgresses.value.some(
+    ([, { state }]) => state === 'Paused' || state === 'Failed',
+  ),
+)
+
+async function resumeAll() {
+  const targets = uncompletedProgresses.value.filter(
+    ([, { state }]) => state === 'Paused' || state === 'Failed',
+  )
+  for (const [comicId] of targets) {
+    await commands.resumeDownloadTask(comicId)
+  }
+}
 </script>
 
 <template>
@@ -229,9 +244,14 @@ function stateToColorClass(state: DownloadTaskState) {
     @contextmenu="showDropdown"
     @move="updateSelectedIds"
     @start="unselectAll">
-    <span v-if="uncompletedProgresses.length > 0" class="text-11px text-gray-4 ml-auto select-none px-0.5">
-      {{ t('uncompleted_progresses.usage_tips') }}
-    </span>
+    <div v-if="uncompletedProgresses.length > 0" class="flex items-center justify-between gap-2 px-0.5">
+      <n-button v-if="hasResumableTasks" size="tiny" type="primary" secondary @click="resumeAll">
+        {{ t('uncompleted_progresses.resume_all') }}
+      </n-button>
+      <span class="text-11px text-gray-4 ml-auto select-none truncate">
+        {{ t('uncompleted_progresses.usage_tips') }}
+      </span>
+    </div>
     <div v-if="uncompletedProgresses.length === 0" class="flex-1 flex items-center justify-center p-4">
       <n-empty size="small" :description="t('uncompleted_progresses.name')" />
     </div>

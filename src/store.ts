@@ -34,7 +34,83 @@ const STORAGE_KEYS = {
   enableTagTranslation: 'hd_enable_tag_translation',
   everythingArchivesOnly: 'hd_everything_archives_only',
   searchPresets: 'hd_search_presets',
+  browseSession: 'hd_browse_session_v1',
 } as const
+
+interface PersistedSearchEntry {
+  kind: 'search'
+  title: string
+  query: string
+  pageNum: number
+  scrollTop: number
+}
+
+interface PersistedTab {
+  id: string
+  history: PersistedSearchEntry[]
+  historyIndex: number
+}
+
+interface PersistedSession {
+  activeTabId: string
+  tabs: PersistedTab[]
+}
+
+function loadBrowseSession(): { tabs: BrowseTab[]; activeTabId: string } {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.browseSession)
+    if (!raw) {
+      const initial = createInitialTab()
+      return { tabs: [initial], activeTabId: initial.id }
+    }
+    const parsed = JSON.parse(raw) as PersistedSession
+    if (!parsed || !Array.isArray(parsed.tabs) || parsed.tabs.length === 0) {
+      const initial = createInitialTab()
+      return { tabs: [initial], activeTabId: initial.id }
+    }
+    const restoredTabs: BrowseTab[] = parsed.tabs
+      .map((tab) => {
+        const entries: BrowseHistoryEntry[] = Array.isArray(tab.history)
+          ? tab.history
+              .filter((e) => e && e.kind === 'search' && typeof e.query === 'string')
+              .map((e) => ({
+                kind: 'search' as const,
+                title: typeof e.title === 'string' ? e.title : e.query,
+                query: e.query,
+                pageNum: typeof e.pageNum === 'number' && e.pageNum >= 1 ? e.pageNum : 1,
+                searchResult: undefined,
+                scrollTop: typeof e.scrollTop === 'number' && e.scrollTop >= 0 ? e.scrollTop : 0,
+                needsHydrate: e.query.trim() !== '',
+              }))
+          : []
+        if (entries.length === 0) {
+          entries.push(makeEmptySearchEntry())
+        }
+        const safeIndex = Math.max(
+          0,
+          Math.min(entries.length - 1, typeof tab.historyIndex === 'number' ? tab.historyIndex : entries.length - 1),
+        )
+        return {
+          id: typeof tab.id === 'string' && tab.id ? tab.id : makeTabId(),
+          history: entries,
+          historyIndex: safeIndex,
+          loading: false,
+        }
+      })
+    if (restoredTabs.length === 0) {
+      const initial = createInitialTab()
+      return { tabs: [initial], activeTabId: initial.id }
+    }
+    const activeExists = restoredTabs.some((t) => t.id === parsed.activeTabId)
+    return {
+      tabs: restoredTabs,
+      activeTabId: activeExists ? parsed.activeTabId : restoredTabs[0].id,
+    }
+  } catch {
+    const initial = createInitialTab()
+    return { tabs: [initial], activeTabId: initial.id }
+  }
+}
 
 function loadString(key: string, fallback: string): string {
   try {
@@ -120,8 +196,68 @@ export const useStore = defineStore('store', () => {
   const everythingSearching = ref<boolean>(false)
   const everythingError = ref<string>('')
 
-  const tabs = ref<BrowseTab[]>([createInitialTab()])
-  const activeTabId = ref<string>(tabs.value[0].id)
+  const initialSession = loadBrowseSession()
+  const tabs = ref<BrowseTab[]>(initialSession.tabs)
+  const activeTabId = ref<string>(initialSession.activeTabId)
+
+  let saveSessionTimer: ReturnType<typeof setTimeout> | undefined
+  function scheduleSaveSession() {
+    if (saveSessionTimer !== undefined) {
+      clearTimeout(saveSessionTimer)
+    }
+    saveSessionTimer = setTimeout(() => {
+      try {
+        const persistedTabs: PersistedTab[] = tabs.value.map((tab) => {
+          const searchEntries: PersistedSearchEntry[] = []
+          let mappedIndex = 0
+          for (let i = 0; i < tab.history.length; i++) {
+            const entry = tab.history[i]
+            if (entry.kind === 'search') {
+              if (i <= tab.historyIndex) {
+                mappedIndex = searchEntries.length
+              }
+              searchEntries.push({
+                kind: 'search',
+                title: entry.title,
+                query: entry.query,
+                pageNum: entry.pageNum,
+                scrollTop: Math.max(0, Math.round(entry.scrollTop)),
+              })
+            }
+          }
+          if (searchEntries.length === 0) {
+            searchEntries.push({
+              kind: 'search',
+              title: '',
+              query: '',
+              pageNum: 1,
+              scrollTop: 0,
+            })
+            mappedIndex = 0
+          }
+          return {
+            id: tab.id,
+            history: searchEntries,
+            historyIndex: mappedIndex,
+          }
+        })
+        const payload: PersistedSession = {
+          activeTabId: activeTabId.value,
+          tabs: persistedTabs,
+        }
+        localStorage.setItem(STORAGE_KEYS.browseSession, JSON.stringify(payload))
+      } catch {
+        // ignore storage errors
+      }
+    }, 300)
+  }
+
+  watch(
+    [activeTabId, () => tabs.value.map((t) => `${t.id}:${t.historyIndex}:${t.history.length}`)],
+    () => {
+      scheduleSaveSession()
+    },
+  )
 
   const activeTab = computed<BrowseTab>(() => {
     return tabs.value.find((tab) => tab.id === activeTabId.value) ?? tabs.value[0]
@@ -236,6 +372,7 @@ export const useStore = defineStore('store', () => {
     if (tab.id === activeTabId.value) {
       syncLegacyRefsFromActiveEntry()
     }
+    scheduleSaveSession()
   }
 
   function updateEntryScrollTop(tabId: string, historyIndex: number, scrollTop: number) {
@@ -243,6 +380,9 @@ export const useStore = defineStore('store', () => {
     const entry = tab?.history[historyIndex]
     if (entry) {
       entry.scrollTop = scrollTop
+      if (entry.kind === 'search') {
+        scheduleSaveSession()
+      }
     }
   }
 

@@ -15,7 +15,7 @@ use walkdir::WalkDir;
 
 use crate::{
     config::Config,
-    download_manager::DownloadManager,
+    download_manager::{DownloadManager, RestoredDownloadTask},
     errors::{CommandError, CommandResult},
     everything::{self, EverythingSearchResultItem, EverythingStatus},
     export,
@@ -670,4 +670,13 @@ pub fn rename_local_file(path: String, new_name: String) -> CommandResult<String
 pub fn delete_local_file(path: String, to_recycle_bin: bool) -> CommandResult<()> {
     everything::delete_file(&path, to_recycle_bin)
         .map_err(|err| CommandError::silent("Failed to delete file", err))
+}
+
+#[allow(clippy::needless_pass_by_value)]
+#[tauri::command(async)]
+#[specta::specta]
+pub fn get_uncompleted_download_tasks(
+    download_manager: State<DownloadManager>,
+) -> Vec<RestoredDownloadTask> {
+    download_manager.get_uncompleted_tasks()
 }
