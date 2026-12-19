@@ -324,7 +324,7 @@ async function showComicDownloadDirInFileManager() {
     v-if="store.pickedComic === undefined"
     :description="t('comic_pane.empty_description')"></n-empty>
   <div ref="containerRef" v-else class="flex flex-col h-full overflow-auto box-border p-2 gap-2">
-    <div class="flex items-center justify-between gap-2 pb-1 border-b border-gray-2">
+    <div class="flex items-center justify-between gap-2 pb-1 border-b border-gray-2 dark:border-gray-7">
       <n-button size="small" secondary @click="store.currentTabName = 'search'">
         <template #icon>
           <n-icon size="16">
@@ -514,7 +514,7 @@ async function showComicDownloadDirInFileManager() {
           <div
             v-for="idx in previewIndices"
             :key="`${store.pickedComic.id}-${idx}`"
-            class="relative aspect-[3/4] rounded border border-gray-2 bg-gray-1 overflow-hidden flex items-center justify-center cursor-pointer hover:border-blue-4 transition-colors"
+            class="relative aspect-[3/4] rounded border border-gray-2 dark:border-gray-7 bg-gray-1 dark:bg-white/5 overflow-hidden flex items-center justify-center cursor-pointer hover:border-blue-4 transition-colors"
             @click="failedThumbs.has(idx) ? retryThumbnail(idx) : openLightbox(idx)">
             <img
               v-if="previewUrls.has(idx)"

@@ -50,7 +50,7 @@ defineExpose({ NInputRef })
       <n-el
         tag="span"
         :class="[
-          'float-label bg-white transition-all duration-200 ease-in-out',
+          'float-label transition-all duration-200 ease-in-out',
           floating ? `text-0.75rem px-0.5 ${translateY}` : '',
         ]">
         {{ label }}
@@ -70,6 +70,10 @@ defineExpose({ NInputRef })
 
 :deep(.n-input__input-el) {
   @apply relative z-3;
+}
+
+.float-label {
+  background-color: var(--body-color);
 }
 
 .n-input--focus .float-label,

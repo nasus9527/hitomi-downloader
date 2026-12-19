@@ -29,15 +29,15 @@ onMounted(async () => {
           <div class="mt-1">{{ t('about_dialog.motivation_message') }}</div>
         </div>
         <div class="flex flex-col w-full gap-row-3 px-6">
-          <div class="flex items-center justify-between py-2 px-4 bg-gray-100 rounded-lg">
+          <div class="flex items-center justify-between py-2 px-4 bg-gray-100 dark:bg-white/10 rounded-lg">
             <span class="text-gray-500">{{ t('about_dialog.software_version') }}</span>
             <div class="font-medium">v{{ version }}</div>
           </div>
-          <div class="flex items-center justify-between py-2 px-4 bg-gray-100 rounded-lg">
+          <div class="flex items-center justify-between py-2 px-4 bg-gray-100 dark:bg-white/10 rounded-lg">
             <span class="text-gray-500">{{ t('about_dialog.source_code_repository') }}</span>
             <n-a href="https://github.com/lanyeeee/hitomi-downloader" target="_blank">GitHub</n-a>
           </div>
-          <div class="flex items-center justify-between py-2 px-4 bg-gray-100 rounded-lg">
+          <div class="flex items-center justify-between py-2 px-4 bg-gray-100 dark:bg-white/10 rounded-lg">
             <span class="text-gray-500">{{ t('about_dialog.feedback') }}</span>
             <n-a href="https://github.com/lanyeeee/hitomi-downloader/issues" target="_blank">GitHub Issues</n-a>
           </div>

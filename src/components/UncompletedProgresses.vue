@@ -238,7 +238,7 @@ function stateToColorClass(state: DownloadTaskState) {
         :data-key="comicId"
         :class="[
           'selectable p-3 m-1 mb-2 rounded-lg',
-          selectedIds.has(comicId) ? 'selected shadow-md' : 'hover:bg-gray-1',
+          selectedIds.has(comicId) ? 'selected shadow-md' : 'hover:bg-gray-1 dark:hover:bg-white/10',
         ]"
         @dblclick="() => onProgressDoubleClick(state, comicId)"
         @contextmenu="() => onProgressContextMenu(comicId)">
