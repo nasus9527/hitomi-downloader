@@ -5,7 +5,12 @@ use anyhow::{anyhow, Context};
 use indexmap::IndexMap;
 use parking_lot::RwLock;
 use tauri::{AppHandle, Manager, State};
+#[cfg(not(target_os = "windows"))]
 use tauri_plugin_opener::OpenerExt;
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+#[cfg(target_os = "windows")]
+use std::process::Command;
 use walkdir::WalkDir;
 
 use crate::{
@@ -384,11 +389,62 @@ pub fn get_logs_dir_size(app: AppHandle) -> CommandResult<u64> {
     Ok(logs_dir_size)
 }
 
+#[cfg(target_os = "windows")]
+fn find_default_dopusrt() -> Option<String> {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let shell_output = Command::new("reg.exe")
+        .args(["query", r"HKEY_CLASSES_ROOT\Folder\shell", "/ve"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !shell_output.status.success() {
+        return None;
+    }
+    let shell_stdout = String::from_utf8_lossy(&shell_output.stdout).to_lowercase();
+    if !shell_stdout.contains("openindopus") {
+        return None;
+    }
+
+    if let Ok(cmd_output) = Command::new("reg.exe")
+        .args([
+            "query",
+            r"HKEY_CLASSES_ROOT\Folder\shell\openindopus\command",
+            "/ve",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        if cmd_output.status.success() {
+            let cmd_stdout = String::from_utf8_lossy(&cmd_output.stdout);
+            if let Some(start) = cmd_stdout.find('"') {
+                if let Some(rel_end) = cmd_stdout[start + 1..].find('"') {
+                    let exe_path = &cmd_stdout[start + 1..start + 1 + rel_end];
+                    if std::path::Path::new(exe_path).exists() {
+                        return Some(exe_path.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    for candidate in [
+        r"C:\Program Files\GPSoftware\Directory Opus\dopusrt.exe",
+        r"C:\Program Files (x86)\GPSoftware\Directory Opus\dopusrt.exe",
+    ] {
+        if std::path::Path::new(candidate).exists() {
+            return Some(candidate.to_string());
+        }
+    }
+
+    None
+}
+
 #[allow(clippy::needless_pass_by_value)]
 #[tauri::command(async)]
 #[specta::specta]
 pub fn show_path_in_file_manager(
-    app: AppHandle,
+    #[cfg_attr(target_os = "windows", allow(unused_variables))] app: AppHandle,
     config: State<RwLock<Config>>,
     path: &str,
 ) -> CommandResult<()> {
@@ -398,10 +454,57 @@ pub fn show_path_in_file_manager(
             .context(format!("Failed to create directory `{path}`"))
             .map_err(|err| CommandError::from("Failed to open in file manager", err))?;
     }
-    app.opener()
-        .reveal_item_in_dir(path)
-        .context(format!("Failed to open `{path}` in file manager"))
-        .map_err(|err| CommandError::from("Failed to open in file manager", err))?;
+
+    #[cfg(target_os = "windows")]
+    {
+        let normalized = path.replace('/', "\\");
+        let win_path = normalized
+            .strip_prefix(r"\\?\UNC\")
+            .map(|rest| format!(r"\\{rest}"))
+            .or_else(|| normalized.strip_prefix(r"\\?\").map(ToString::to_string))
+            .unwrap_or(normalized);
+
+        let is_dir = target.is_dir();
+        let spawn_result = if let Some(dopusrt) = find_default_dopusrt() {
+            if is_dir {
+                Command::new(&dopusrt)
+                    .args(["/acmd", "Go", &win_path, "NEWTAB=findexisting", "TOFRONT"])
+                    .spawn()
+            } else {
+                // OPENCONTAINER selects the archive file itself (e.g. .cbz/.zip) instead of entering it
+                Command::new(&dopusrt)
+                    .args([
+                        "/acmd",
+                        "Go",
+                        &win_path,
+                        "OPENCONTAINER",
+                        "NEWTAB=findexisting",
+                        "TOFRONT",
+                    ])
+                    .spawn()
+            }
+        } else if is_dir {
+            Command::new("explorer.exe").arg(&win_path).spawn()
+        } else {
+            // Use raw_arg so Rust does not escape quotes in `/select,"<path>"`.
+            Command::new("explorer.exe")
+                .raw_arg(format!("/select,\"{}\"", win_path.replace('"', "")))
+                .spawn()
+        };
+
+        spawn_result
+            .context(format!("Failed to open `{win_path}` in file manager"))
+            .map_err(|err| CommandError::from("Failed to open in file manager", err))?;
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        app.opener()
+            .reveal_item_in_dir(path)
+            .context(format!("Failed to open `{path}` in file manager"))
+            .map_err(|err| CommandError::from("Failed to open in file manager", err))?;
+    }
+
     tracing::debug!("Opened in file manager successfully");
     Ok(())
 }
