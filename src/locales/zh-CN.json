@@ -16,7 +16,14 @@
     "select_all": "全选",
     "continue": "继续",
     "pause": "暂停",
-    "cancel": "取消"
+    "cancel": "取消",
+    "open_file_location": "打开文件位置",
+    "new_tab": "新建标签页",
+    "close_tab": "关闭标签页",
+    "go_back": "后退 (鼠标侧键)",
+    "go_forward": "前进 (鼠标侧键)",
+    "search_tab_title": "搜索",
+    "middle_click_tip": "中键可后台新开标签页"
   },
   "app_content": {
     "save_config_success": "保存配置成功",
@@ -53,8 +60,8 @@
     "custom_proxy": "自定义",
     "open_config_directory": "打开配置目录",
     "directory_format": {
-      "name": "文件夹格式",
-      "directory_level_tips": "可以用斜杠 {slash} 来划分目录层级",
+      "name": "命名格式",
+      "directory_level_tips": "可用斜杠 {slash} 划分目录层级，最终自动保存为 {'{'}ID{'}'} 名称.cbz",
       "available_fields": "可用字段",
       "id": "漫画ID",
       "title": "漫画标题",
@@ -63,12 +70,13 @@
       "language": "语言名(例如english, chinese)",
       "language_localname": "本地化语言名(例如English, 中文)",
       "for_example": "例如格式",
-      "directory_result": "下载漫画2829145会产生三层文件夹，分别是"
+      "directory_result": "下载漫画2829145会自动打包并保存为"
     }
   },
   "search_pane": {
     "name": "漫画搜索",
     "search_by_query": "关键词 / 搜索链接",
+    "omnibox_placeholder": "输入关键词、标签、漫画 ID，或直接粘贴 hitomi.la 搜索 / 漫画链接...",
     "search_by_id": "漫画ID / 任意链接",
     "searching": "搜索中...",
     "searching_warning": "有搜索正在进行，请稍后再试",
@@ -134,7 +142,8 @@
     "cancelled": "已取消",
     "completed": "下载完成",
     "failed": "下载失败",
-    "download_speed": "下载速度"
+    "download_speed": "下载速度",
+    "download_failed_toast": "下载失败：{title}"
   },
   "uncompleted_progresses": {
     "name": "未完成",

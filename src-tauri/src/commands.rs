@@ -372,7 +372,17 @@ pub fn get_logs_dir_size(app: AppHandle) -> CommandResult<u64> {
 #[allow(clippy::needless_pass_by_value)]
 #[tauri::command(async)]
 #[specta::specta]
-pub fn show_path_in_file_manager(app: AppHandle, path: &str) -> CommandResult<()> {
+pub fn show_path_in_file_manager(
+    app: AppHandle,
+    config: State<RwLock<Config>>,
+    path: &str,
+) -> CommandResult<()> {
+    let target = PathBuf::from(path);
+    if !target.exists() && target == config.read().download_dir {
+        std::fs::create_dir_all(&target)
+            .context(format!("Failed to create directory `{path}`"))
+            .map_err(|err| CommandError::from("Failed to open in file manager", err))?;
+    }
     app.opener()
         .reveal_item_in_dir(path)
         .context(format!("Failed to open `{path}` in file manager"))
@@ -391,7 +401,7 @@ pub async fn get_cover_data(
     let cover_data = hitomi_client
         .get_cover_data(&cover_url)
         .await
-        .map_err(|err| CommandError::from("Failed to get cover", err))?;
+        .map_err(|err| CommandError::silent("Failed to get cover", err))?;
     Ok(cover_data.to_vec())
 }
 
@@ -419,7 +429,7 @@ pub async fn get_preview_image_data(
     let data = hitomi_client
         .get_preview_image_data(gallery_id, &file, thumbnail)
         .await
-        .map_err(|err| CommandError::from("Failed to get preview image", err))?;
+        .map_err(|err| CommandError::silent("Failed to get preview image", err))?;
     Ok(data.to_vec())
 }
 
@@ -437,7 +447,7 @@ pub async fn get_tag_translation_db(
         .path()
         .app_data_dir()
         .context("Failed to get app_data_dir")
-        .map_err(|err| CommandError::from("Failed to fetch tag translation db", err))?;
+        .map_err(|err| CommandError::silent("Failed to fetch tag translation db", err))?;
     let cache_path = app_data_dir.join("ehtag_db.json");
 
     if !force_refresh && cache_path.exists() {
@@ -476,7 +486,7 @@ pub async fn get_tag_translation_db(
                     return Ok(cached);
                 }
             }
-            Err(CommandError::from("Failed to fetch tag translation db", err))
+            Err(CommandError::silent("Failed to fetch tag translation db", err))
         }
     }
 }

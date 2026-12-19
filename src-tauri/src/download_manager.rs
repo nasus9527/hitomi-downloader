@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    io::Write,
     ops::ControlFlow,
     path::{Path, PathBuf},
     sync::{
@@ -19,6 +20,7 @@ use tokio::{
     sync::{watch, Semaphore, SemaphorePermit},
     task::JoinSet,
 };
+use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
 use crate::{
     config::Config,
@@ -26,7 +28,7 @@ use crate::{
     extensions::AnyhowErrorToStringChain,
     hitomi::{image_url_from_image, Ext},
     hitomi_client::HitomiClient,
-    types::{Comic, DownloadFormat},
+    types::{Comic, ComicInfo, DownloadFormat},
     utils::filename_filter,
 };
 
@@ -263,6 +265,9 @@ impl DownloadTask {
         }
         // wait for all download tasks to complete
         join_set.join_all().await;
+        if *self.state_sender.borrow() == DownloadTaskState::Cancelled {
+            return;
+        }
         tracing::trace!(id, comic_title, "All images downloaded");
         // check if all images of this comic are downloaded successfully
         let downloaded_img_count = self.downloaded_img_count.load(Ordering::Relaxed);
@@ -280,29 +285,18 @@ impl DownloadTask {
 
             return;
         }
-        // all images of this comic are downloaded successfully
-        let download_dir = match self.rename_temp_download_dir(&temp_download_dir) {
-            Ok(download_dir) => download_dir,
-            Err(err) => {
-                let err_title =
-                    format!("Failed to rename temp download directory of `{comic_title}`");
-                let string_chain = err.to_string_chain();
-                tracing::error!(err_title, message = string_chain);
-
-                self.set_state(DownloadTaskState::Failed);
-                self.emit_download_task_update_event();
-
-                return;
-            }
-        };
-        // finally, save the metadata of this comic
-        if let Err(err) = self.save_metadata(&download_dir) {
-            let err_title = format!("Failed to save metadata of `{comic_title}`");
+        // all images of this comic are downloaded successfully, pack directly into `{id} <name>.cbz` and remove temp images
+        if let Err(err) = self.pack_to_cbz(&temp_download_dir) {
+            let err_title = format!("Failed to pack CBZ for `{comic_title}`");
             let string_chain = err.to_string_chain();
             tracing::error!(err_title, message = string_chain);
+
+            self.set_state(DownloadTaskState::Failed);
+            self.emit_download_task_update_event();
+
             return;
         }
-        tracing::info!(id, comic_title, "Comic download successfully");
+        tracing::info!(id, comic_title, "Comic downloaded and packed to CBZ successfully");
 
         self.set_state(DownloadTaskState::Completed);
         self.emit_download_task_update_event();
@@ -478,6 +472,9 @@ impl DownloadTask {
             }
             DownloadTaskState::Cancelled => {
                 tracing::debug!(id, comic_title, "Comic is cancelled");
+                if let Ok(temp_dir) = self.comic.get_temp_download_dir() {
+                    let _ = std::fs::remove_dir_all(temp_dir);
+                }
                 ControlFlow::Break(())
             }
             _ => ControlFlow::Continue(()),
@@ -513,61 +510,108 @@ impl DownloadTask {
         .emit(&self.app);
     }
 
-    #[allow(clippy::needless_pass_by_value)]
-    pub fn save_metadata(&self, download_dir: &Path) -> anyhow::Result<()> {
-        let mut comic = self.comic.as_ref().clone();
-        // Set the `is_downloaded` and `comic_download_dir` field to `None`
-        // so that the `is_downloaded` and `comic_download_dir` field is ignored during serialization
-        comic.is_downloaded = None;
-        comic.comic_download_dir = None;
-
-        let comic_title = &comic.title;
-        let comic_json = serde_json::to_string_pretty(&comic).context(format!(
-            "Failed to save metadata of `{comic_title}`, Failed to serialize Comic to json"
-        ))?;
-
-        let metadata_path = download_dir.join("metadata.json");
-
-        std::fs::write(&metadata_path, comic_json).context(format!(
-            "Failed to save metadata of `{comic_title}`, Failed to write json to `{}`",
-            metadata_path.display()
-        ))?;
-
-        Ok(())
-    }
-
-    /// Rename the temporary download directory to the download directory, return the download directory
-    fn rename_temp_download_dir(&self, temp_download_dir: &Path) -> anyhow::Result<PathBuf> {
-        let id = self.comic.id;
+    /// Pack downloaded temp images and `ComicInfo.xml` into a `.cbz` archive (Stored, streamed),
+    /// then remove the temporary image directory so only the `.cbz` file remains.
+    fn pack_to_cbz(&self, temp_download_dir: &Path) -> anyhow::Result<()> {
         let comic_title = &self.comic.title;
-
-        let download_dir = self
+        let cbz_path = self
             .comic
             .comic_download_dir
             .clone()
             .context("`comic_download_dir` is None")?;
 
-        if download_dir.exists() {
-            std::fs::remove_dir_all(&download_dir).context(format!(
-                "Failed to delete directory `{}`",
-                download_dir.display()
-            ))?;
-        }
-
-        std::fs::rename(temp_download_dir, &download_dir).context(format!(
-            "Failed to rename `{}` to `{}`",
-            temp_download_dir.display(),
-            download_dir.display()
+        let parent = cbz_path.parent().context(format!(
+            "Failed to get parent directory of `{}`",
+            cbz_path.display()
+        ))?;
+        std::fs::create_dir_all(parent).context(format!(
+            "Failed to create directory `{}`",
+            parent.display()
         ))?;
 
-        tracing::trace!(
-            id,
-            comic_title,
-            "Rename temp download directory of `{}` successfully",
-            temp_download_dir.display()
-        );
+        let packing_path = parent.join(format!(".packing-{}.cbz", self.comic.id));
 
-        Ok(download_dir)
+        let pack_result = (|| -> anyhow::Result<()> {
+            let zip_file = std::fs::File::create(&packing_path).context(format!(
+                "Failed to create `{}`",
+                packing_path.display()
+            ))?;
+            let mut zip_writer = ZipWriter::new(zip_file);
+            let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+
+            let cfg = yaserde::ser::Config {
+                perform_indent: true,
+                ..Default::default()
+            };
+            let comic_info = ComicInfo::from(self.comic.as_ref().clone());
+            let comic_info_xml = yaserde::ser::to_string_with_config(&comic_info, &cfg)
+                .map_err(|err_msg| {
+                    anyhow!("`{comic_title}` failed to serialize `ComicInfo.xml`: {err_msg}")
+                })?;
+
+            zip_writer
+                .start_file("ComicInfo.xml", options)
+                .context("Failed to start `ComicInfo.xml` entry in CBZ")?;
+            zip_writer
+                .write_all(comic_info_xml.as_bytes())
+                .context("Failed to write `ComicInfo.xml` into CBZ")?;
+
+            let mut image_paths: Vec<PathBuf> = std::fs::read_dir(temp_download_dir)
+                .context(format!(
+                    "Failed to read temp download directory `{}`",
+                    temp_download_dir.display()
+                ))?
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|path| path.is_file())
+                .collect();
+
+            image_paths.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+
+            for img_path in image_paths {
+                let file_name = img_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .context(format!("Invalid file name `{}`", img_path.display()))?;
+                zip_writer
+                    .start_file(file_name, options)
+                    .context(format!("Failed to add `{file_name}` to CBZ"))?;
+                let mut file = std::fs::File::open(&img_path)
+                    .context(format!("Failed to open `{}`", img_path.display()))?;
+                std::io::copy(&mut file, &mut zip_writer)
+                    .context(format!("Failed to copy `{file_name}` into CBZ"))?;
+            }
+
+            zip_writer
+                .finish()
+                .context("Failed to finalize CBZ archive")?;
+            Ok(())
+        })();
+
+        if let Err(err) = pack_result {
+            let _ = std::fs::remove_file(&packing_path);
+            return Err(err);
+        }
+
+        if cbz_path.exists() {
+            std::fs::remove_file(&cbz_path)
+                .context(format!("Failed to remove existing `{}`", cbz_path.display()))?;
+        }
+
+        std::fs::rename(&packing_path, &cbz_path).context(format!(
+            "Failed to rename `{}` to `{}`",
+            packing_path.display(),
+            cbz_path.display()
+        ))?;
+
+        if let Err(err) = std::fs::remove_dir_all(temp_download_dir) {
+            tracing::warn!(
+                "Failed to remove temp download directory `{}` after packing CBZ: {err}",
+                temp_download_dir.display()
+            );
+        }
+
+        Ok(())
     }
 }
 
@@ -826,12 +870,31 @@ impl Comic {
             }
         }
 
-        // Join the formatted directory names to create the comic download directory
-        let mut comic_download_dir = download_dir;
-        for dir_name in dir_names {
-            comic_download_dir = comic_download_dir.join(dir_name);
+        if dir_names.is_empty() {
+            let fallback = filename_filter(&fmt_params.title);
+            dir_names.push(if fallback.is_empty() {
+                fmt_params.id.to_string()
+            } else {
+                fallback
+            });
         }
 
-        Ok(comic_download_dir)
+        let mut base_name = dir_names.pop().unwrap();
+        let id_prefix = format!("{{{}}}", fmt_params.id);
+        if !base_name.starts_with(&id_prefix) {
+            base_name = format!("{id_prefix} {base_name}");
+        }
+        if !base_name.to_lowercase().ends_with(".cbz") {
+            base_name.push_str(".cbz");
+        }
+
+        // Join the formatted directory names and final `{id} <name>.cbz` file name
+        let mut cbz_path = download_dir;
+        for dir_name in dir_names {
+            cbz_path = cbz_path.join(dir_name);
+        }
+        cbz_path = cbz_path.join(base_name);
+
+        Ok(cbz_path)
     }
 }

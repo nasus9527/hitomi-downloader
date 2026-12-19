@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { Comic, commands, Config, SearchResult } from './bindings.ts'
-import { ref, watch } from 'vue'
-import { CurrentTabName, ProgressData } from './types.ts'
+import { computed, ref, watch } from 'vue'
+import { BrowseHistoryEntry, BrowseTab, CurrentTabName, ProgressData } from './types.ts'
 
 export interface SearchPreset {
   id: string
@@ -65,6 +65,30 @@ function loadPresets(): SearchPreset[] {
   }
 }
 
+function makeTabId(): string {
+  return `tab-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+}
+
+function makeEmptySearchEntry(): BrowseHistoryEntry {
+  return {
+    kind: 'search',
+    title: '',
+    query: '',
+    pageNum: 1,
+    searchResult: undefined,
+    scrollTop: 0,
+  }
+}
+
+function createInitialTab(): BrowseTab {
+  return {
+    id: makeTabId(),
+    history: [makeEmptySearchEntry()],
+    historyIndex: 0,
+    loading: false,
+  }
+}
+
 export const useStore = defineStore('store', () => {
   const config = ref<Config>()
   const pickedComic = ref<Comic>()
@@ -72,12 +96,200 @@ export const useStore = defineStore('store', () => {
   const progresses = ref<Map<number, ProgressData>>(new Map())
   const covers = ref<Map<number, string>>(new Map())
   const searchResult = ref<SearchResult>()
+  const unreadErrorCount = ref<number>(0)
+
+  const tabs = ref<BrowseTab[]>([createInitialTab()])
+  const activeTabId = ref<string>(tabs.value[0].id)
+
+  const activeTab = computed<BrowseTab>(() => {
+    return tabs.value.find((tab) => tab.id === activeTabId.value) ?? tabs.value[0]
+  })
+
+  const activeEntry = computed<BrowseHistoryEntry>(() => {
+    const tab = activeTab.value
+    return tab.history[tab.historyIndex] ?? tab.history[0]
+  })
+
+  const canGoBack = computed<boolean>(() => activeTab.value.historyIndex > 0)
+  const canGoForward = computed<boolean>(
+    () => activeTab.value.historyIndex < activeTab.value.history.length - 1,
+  )
 
   const defaultLanguage = ref<string>(loadString(STORAGE_KEYS.defaultLanguage, DEFAULT_LANGUAGE))
   const autoFilterTags = ref<string>(loadString(STORAGE_KEYS.autoFilterTags, DEFAULT_AUTO_FILTER_TAGS))
   const autoFilterEnabled = ref<boolean>(loadBoolean(STORAGE_KEYS.autoFilterEnabled, true))
   const enableTagTranslation = ref<boolean>(loadBoolean(STORAGE_KEYS.enableTagTranslation, true))
   const searchPresets = ref<SearchPreset[]>(loadPresets())
+
+  function syncLegacyRefsFromActiveEntry() {
+    const entry = activeEntry.value
+    if (entry.kind === 'comic') {
+      pickedComic.value = entry.comic
+      currentTabName.value = 'comic'
+    } else {
+      searchResult.value = entry.searchResult
+      currentTabName.value = 'search'
+    }
+  }
+
+  watch(activeEntry, () => {
+    syncLegacyRefsFromActiveEntry()
+  })
+
+  function createNewTab(activate = true, initialEntry?: BrowseHistoryEntry): BrowseTab {
+    const tab: BrowseTab = {
+      id: makeTabId(),
+      history: [initialEntry ?? makeEmptySearchEntry()],
+      historyIndex: 0,
+      loading: false,
+    }
+    tabs.value.push(tab)
+    if (activate) {
+      activeTabId.value = tab.id
+      syncLegacyRefsFromActiveEntry()
+    }
+    return tab
+  }
+
+  function closeTab(tabId: string) {
+    const idx = tabs.value.findIndex((t) => t.id === tabId)
+    if (idx === -1) {
+      return
+    }
+    if (tabs.value.length === 1) {
+      const fresh = createInitialTab()
+      tabs.value = [fresh]
+      activeTabId.value = fresh.id
+      syncLegacyRefsFromActiveEntry()
+      return
+    }
+    const wasActive = activeTabId.value === tabId
+    tabs.value.splice(idx, 1)
+    if (wasActive) {
+      const nextIdx = Math.min(idx, tabs.value.length - 1)
+      activeTabId.value = tabs.value[nextIdx].id
+      syncLegacyRefsFromActiveEntry()
+    }
+  }
+
+  function switchTab(tabId: string) {
+    if (activeTabId.value === tabId) {
+      return
+    }
+    const target = tabs.value.find((t) => t.id === tabId)
+    if (!target) {
+      return
+    }
+    activeTabId.value = tabId
+    syncLegacyRefsFromActiveEntry()
+  }
+
+  function getTabById(tabId: string): BrowseTab | undefined {
+    return tabs.value.find((t) => t.id === tabId)
+  }
+
+  function pushEntry(tabId: string, entry: BrowseHistoryEntry): number {
+    const tab = getTabById(tabId)
+    if (!tab) {
+      return 0
+    }
+    // Truncate forward history like a browser
+    if (tab.historyIndex < tab.history.length - 1) {
+      tab.history.splice(tab.historyIndex + 1)
+    }
+    tab.history.push(entry)
+    tab.historyIndex = tab.history.length - 1
+    if (tab.id === activeTabId.value) {
+      syncLegacyRefsFromActiveEntry()
+    }
+    return tab.historyIndex
+  }
+
+  function replaceCurrentEntry(tabId: string, entry: BrowseHistoryEntry) {
+    const tab = getTabById(tabId)
+    if (!tab) {
+      return
+    }
+    tab.history[tab.historyIndex] = entry
+    if (tab.id === activeTabId.value) {
+      syncLegacyRefsFromActiveEntry()
+    }
+  }
+
+  function updateEntryScrollTop(tabId: string, historyIndex: number, scrollTop: number) {
+    const tab = getTabById(tabId)
+    const entry = tab?.history[historyIndex]
+    if (entry) {
+      entry.scrollTop = scrollTop
+    }
+  }
+
+  function updateSearchEntryResult(tabId: string, historyIndex: number, result: SearchResult) {
+    const tab = getTabById(tabId)
+    const entry = tab?.history[historyIndex]
+    if (entry && entry.kind === 'search') {
+      entry.searchResult = result
+      if (tab?.id === activeTabId.value && tab.historyIndex === historyIndex) {
+        searchResult.value = result
+      }
+    }
+  }
+
+  function goBack(): boolean {
+    const tab = activeTab.value
+    if (tab.historyIndex <= 0) {
+      return false
+    }
+    tab.historyIndex -= 1
+    syncLegacyRefsFromActiveEntry()
+    return true
+  }
+
+  function goForward(): boolean {
+    const tab = activeTab.value
+    if (tab.historyIndex >= tab.history.length - 1) {
+      return false
+    }
+    tab.historyIndex += 1
+    syncLegacyRefsFromActiveEntry()
+    return true
+  }
+
+  function openComicInTab(comic: Comic, options?: { newTab?: boolean; activate?: boolean }) {
+    const entry: BrowseHistoryEntry = {
+      kind: 'comic',
+      title: comic.title,
+      comic,
+      scrollTop: 0,
+    }
+    if (options?.newTab) {
+      createNewTab(options.activate ?? false, entry)
+    } else {
+      const current = activeEntry.value
+      if (current.kind === 'comic' && current.comic.id === comic.id) {
+        return
+      }
+      pushEntry(activeTabId.value, entry)
+    }
+  }
+
+  function syncComicAcrossTabs(updated: Comic) {
+    if (pickedComic.value?.id === updated.id) {
+      pickedComic.value = updated
+    }
+    for (const tab of tabs.value) {
+      for (const entry of tab.history) {
+        if (entry.kind === 'comic' && entry.comic.id === updated.id) {
+          entry.comic = { ...updated }
+        } else if (entry.kind === 'search' && entry.searchResult) {
+          const match = entry.searchResult.comics.find((c) => c.id === updated.id)
+          if (match) {
+            Object.assign(match, { ...updated })
+          }
+        }
+      }
+    }
+  }
 
   watch(defaultLanguage, (val) => {
     try {
@@ -149,7 +361,7 @@ export const useStore = defineStore('store', () => {
   async function loadCover(id: number, url: string) {
     const result = await commands.getCoverData(url)
     if (result.status === 'error') {
-      console.error(result.error)
+      console.warn(result.error)
       return
     }
     const coverData: number[] = result.data
@@ -166,6 +378,25 @@ export const useStore = defineStore('store', () => {
     covers,
     loadCover,
     searchResult,
+    unreadErrorCount,
+    tabs,
+    activeTabId,
+    activeTab,
+    activeEntry,
+    canGoBack,
+    canGoForward,
+    createNewTab,
+    closeTab,
+    switchTab,
+    getTabById,
+    pushEntry,
+    replaceCurrentEntry,
+    updateEntryScrollTop,
+    updateSearchEntryResult,
+    goBack,
+    goForward,
+    openComicInTab,
+    syncComicAcrossTabs,
     defaultLanguage,
     autoFilterTags,
     autoFilterEnabled,

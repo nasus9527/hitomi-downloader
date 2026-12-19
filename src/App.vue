@@ -1,6 +1,4 @@
 <script setup lang="ts">
-// This starter template is using Vue 3 <script setup> SFCs
-// Check out https://vuejs.org/api/sfc-script-setup.html#script-setup
 import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
 import { darkTheme, GlobalThemeOverrides, useOsTheme } from 'naive-ui'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -50,22 +48,24 @@ watchEffect(() => {
   document.documentElement.style.colorScheme = isDark.value ? 'dark' : 'light'
 })
 
-const themeOverrides: GlobalThemeOverrides = {
+const themeOverrides = computed<GlobalThemeOverrides>(() => ({
   common: {
-    primaryColor: '#6275C0FF',
-    primaryColorHover: '#8998CCFF',
-    primaryColorPressed: '#465499FF',
-    primaryColorSuppl: '#8998CCFF',
+    primaryColor: isDark.value ? '#6E7AE6FF' : '#5E6AD2FF',
+    primaryColorHover: isDark.value ? '#8892EDFF' : '#737EDBFF',
+    primaryColorPressed: isDark.value ? '#5561C7FF' : '#4A55B8FF',
+    primaryColorSuppl: isDark.value ? '#8892EDFF' : '#737EDBFF',
+    borderRadius: '8px',
+    fontFamily: "'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif",
   },
-}
+}))
 </script>
 
 <template>
   <n-config-provider :theme="theme" :theme-overrides="themeOverrides">
     <n-global-style />
     <n-modal-provider>
-      <n-notification-provider placement="bottom-right">
-        <n-message-provider>
+      <n-notification-provider placement="bottom-right" :max="4">
+        <n-message-provider placement="top">
           <app-content />
         </n-message-provider>
       </n-notification-provider>

@@ -99,15 +99,15 @@ async function showConfigInFileManager() {
           </div>
           <div class="font-semibold mt-2">{{ t('settings_dialog.directory_format.for_example') }}</div>
           <div class="bg-gray-200 rounded-md p-1 text-black w-fit">
-            {type}/{artists}/[{artists}] {title}({id}) - {language}({language_localname})
+            {type}/{artists}/[{artists}] {title} - {language}({language_localname})
           </div>
           <div class="font-semibold">{{ t('settings_dialog.directory_format.directory_result') }}</div>
-          <div class="flex gap-1 text-black">
+          <div class="flex gap-1 text-black flex-wrap">
             <div class="bg-gray-200 rounded-md px-2 w-fit">doujinshi</div>
             <span class="rounded bg-gray-500 px-1 text-white">/</span>
             <div class="bg-gray-200 rounded-md px-2 w-fit">mameroku</div>
             <span class="rounded bg-gray-500 px-1 text-white">/</span>
-            <div class="bg-gray-200 rounded-md px-2 w-fit">[mameroku] Soushi Souai.(2829145) - chinese(中文)</div>
+            <div class="bg-gray-200 rounded-md px-2 w-fit">{2829145} [mameroku] Soushi Souai. - chinese(中文).cbz</div>
           </div>
           <template #trigger>
             <n-input-group class="box-border">

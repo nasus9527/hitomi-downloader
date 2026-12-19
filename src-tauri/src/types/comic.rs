@@ -157,16 +157,18 @@ impl Comic {
         Ok(comic)
     }
 
-    /// Update fields based on the metadata file in the download directory
+    /// Update fields based on downloaded `.cbz` files in the download directory
     ///
     /// Update fields and logic:
-    /// - `comic_download_dir`: Update to the directory where the metadata file is located by matching the current comic id
-    /// - `is_downloaded`: Set to true if the corresponding comic metadata is found
+    /// - `comic_download_dir`: Update to the `.cbz` file path whose filename starts with `{id}`
+    /// - `is_downloaded`: Set to true if the corresponding `.cbz` file is found
     pub fn update_fields(&mut self, app: &AppHandle) -> anyhow::Result<()> {
         let download_dir = app.state::<RwLock<Config>>().read().download_dir.clone();
         if !download_dir.exists() {
             return Ok(());
         }
+
+        let id_prefix = format!("{{{}}}", self.id);
 
         for entry in WalkDir::new(&download_dir)
             .into_iter()
@@ -176,41 +178,20 @@ impl Comic {
             if path.is_dir() {
                 continue;
             }
-            if entry.file_name() != "metadata.json" {
+            let is_cbz = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(|ext| ext.eq_ignore_ascii_case("cbz"))
+                .unwrap_or(false);
+            if !is_cbz {
                 continue;
             }
-            // now the entry is the metadata.json file
-            let metadata_str = std::fs::read_to_string(path)
-                .context(format!("Failed to read `{}`", path.display()))?;
-
-            let comic_json: serde_json::Value =
-                serde_json::from_str(&metadata_str).context(format!(
-                    "Failed to deserialize `{}` to serde_json::Value",
-                    path.display()
-                ))?;
-
-            let id = comic_json
-                .get("id")
-                .and_then(|id| id.as_number())
-                .context(format!("`id` field not found in `{}`", path.display()))?
-                .as_i64()
-                .context(format!(
-                    "`id` field in `{}` is not an integer",
-                    path.display()
-                ))?;
-            #[allow(clippy::cast_possible_truncation)]
-            let id = id as i32;
-
-            if id != self.id {
+            let file_name = entry.file_name().to_string_lossy();
+            if !file_name.starts_with(&id_prefix) {
                 continue;
             }
 
-            let parent = path.parent().context(format!(
-                "Failed to get parent directory of `{}`",
-                path.display()
-            ))?;
-
-            self.comic_download_dir = Some(parent.to_path_buf());
+            self.comic_download_dir = Some(path.to_path_buf());
             self.is_downloaded = Some(true);
             break;
         }
@@ -266,16 +247,12 @@ impl Comic {
             .as_ref()
             .context("`comic_download_dir` field is `None`")?;
 
-        let comic_download_dir_name = self
-            .get_comic_download_dir_name()
-            .context("Failed to get comic download directory name")?;
-
         let parent = comic_download_dir.parent().context(format!(
             "Failed to get parent directory of `{}`",
             comic_download_dir.display()
         ))?;
 
-        let temp_download_dir = parent.join(format!(".downloading-{comic_download_dir_name}"));
+        let temp_download_dir = parent.join(format!(".downloading-{}", self.id));
         Ok(temp_download_dir)
     }
 }

@@ -4,7 +4,7 @@ import { Comic, commands } from '../bindings.ts'
 import { useStore } from '../store.ts'
 import { useI18n } from '../utils.ts'
 import DownloadButton from './DownloadButton.vue'
-import { PhArrowClockwise } from '@phosphor-icons/vue'
+import { PhArrowClockwise, PhFolderOpen } from '@phosphor-icons/vue'
 import { translateTag } from '../utils/tagTranslation.ts'
 
 const MAX_COLLAPSED_TAGS = 10
@@ -13,7 +13,11 @@ const { t } = useI18n()
 
 const props = defineProps<{
   comic: Comic
-  search: (query: string, pageNum: number) => Promise<void>
+  search: (
+    query: string,
+    pageNum: number,
+    options?: { skipAutoFilter?: boolean; newTab?: boolean; activate?: boolean },
+  ) => Promise<void>
 }>()
 
 const store = useStore()
@@ -50,24 +54,17 @@ onMounted(() => {
   store.loadCover(props.comic.id, props.comic.coverUrl)
 })
 
-// Get comic information, store the comic information in pickedComic, and switch to comic details
-async function pickComic() {
-  store.pickedComic = props.comic
-  store.currentTabName = 'comic'
+function openComic(newTab = false) {
+  store.openComicInTab(props.comic, { newTab, activate: !newTab })
 }
 
-async function showComicDownloadDirInFileManager() {
-  if (store.config === undefined) {
+async function showComicFileInFileManager() {
+  const targetPath = props.comic.comicDownloadDir
+  if (!targetPath) {
     return
   }
 
-  const comicDownloadDir = props.comic.comicDownloadDir
-  if (comicDownloadDir === undefined || comicDownloadDir === null) {
-    console.error('Comic download directory is undefined or null')
-    return
-  }
-
-  const result = await commands.showPathInFileManager(comicDownloadDir)
+  const result = await commands.showPathInFileManager(targetPath)
   if (result.status === 'error') {
     console.error(result.error)
   }
@@ -75,109 +72,158 @@ async function showComicDownloadDirInFileManager() {
 </script>
 
 <template>
-  <n-card content-style="padding: 0.25rem;" hoverable>
-    <div class="flex h-full">
+  <div
+    class="group flex gap-3 p-3 rounded-xl border border-black/8 dark:border-white/8 bg-white dark:bg-white/[0.03] hover:border-indigo-400/50 dark:hover:border-indigo-400/40 hover:shadow-sm transition-all">
+    <!-- Cover Thumbnail -->
+    <div
+      class="w-26 shrink-0 rounded-lg overflow-hidden bg-black/5 dark:bg-white/5 flex items-center justify-center cursor-pointer self-start aspect-[3/4]"
+      @click="openComic(false)"
+      @mousedown.middle.prevent
+      @auxclick.middle="openComic(true)">
       <img
         v-if="cover !== undefined"
-        class="w-24 object-contain mr-4 cursor-pointer transition-transform duration-200 hover:scale-108"
+        class="w-full h-full object-cover transition-transform duration-200 group-hover:scale-104"
         :src="cover"
-        alt=""
-        @click="pickComic" />
-      <n-icon v-else size="50" class="w-28 h-full flex items-center justify-center flex-shrink-0">
+        alt="" />
+      <n-icon v-else size="28" class="text-gray-4 cursor-pointer">
         <PhArrowClockwise
-          class="cursor-pointer transition-transform duration-500 hover:rotate-360"
-          @click="store.loadCover(props.comic.id, props.comic.coverUrl)" />
+          class="transition-transform duration-500 hover:rotate-360"
+          @click.stop="store.loadCover(props.comic.id, props.comic.coverUrl)" />
       </n-icon>
-      <div class="flex flex-col w-full overflow-hidden gap-row-1">
-        <div
-          class="font-bold text-xl line-clamp-2 cursor-pointer transition-colors duration-200 hover:text-blue-5"
-          v-html="comic.title"
-          @click="pickComic" />
-        <div class="flex items-start gap-1 flex-wrap">
-          <div class="whitespace-nowrap">{{ t('common.artist') }}</div>
-          <n-button
-            v-for="(artist, index) in comic.artists"
-            :key="index"
-            size="tiny"
-            @click="search(`artist:${artist.replace(/\s+/g, '_')}`, 1)">
-            {{ artist }}
-          </n-button>
-        </div>
-        <div v-if="comic.parodys.length > 0" class="flex items-start gap-1 flex-wrap">
-          <div class="whitespace-nowrap">{{ t('common.series') }}</div>
-          <n-tooltip v-for="(series, index) in comic.parodys" :key="index" :disabled="!getTagTooltip('parody', series)">
-            <template #trigger>
-              <n-button size="tiny" @click="search(`series:${series.replace(/\s+/g, '_')}`, 1)">
-                {{ translateTag('parody', series).name }}
-              </n-button>
-            </template>
-            {{ getTagTooltip('parody', series) }}
-          </n-tooltip>
-        </div>
-        <div class="flex items-center gap-1 flex-wrap">
-          <div class="whitespace-nowrap">{{ t('common.type') }}</div>
-          <n-tooltip :disabled="!getTagTooltip('type', comic.type)">
-            <template #trigger>
-              <n-button size="tiny" @click="search(`type:${comic.type.replace(/\s+/g, '_')}`, 1)">
-                {{ translateTag('type', comic.type).name }}
-              </n-button>
-            </template>
-            {{ getTagTooltip('type', comic.type) }}
-          </n-tooltip>
-          <span class="whitespace-nowrap ml-2">{{ t('common.language') }}</span>
-          <n-button
-            v-if="comic.language !== ''"
-            size="tiny"
-            @click="search(`language:${comic.language.replace(/\s+/g, '_')}`, 1)">
-            {{ comic.languageLocalname }}
-          </n-button>
-        </div>
-        <div v-if="comic.tags.length > 0" class="flex items-start gap-1 flex-wrap">
-          <div class="whitespace-nowrap">{{ t('common.tag') }}</div>
-          <n-tooltip
-            v-for="({ tag, female, male }, index) in visibleTags"
-            :key="index"
-            :disabled="!getTagTooltip(getTagNamespace(female, male), tag)">
-            <template #trigger>
-              <n-button
-                size="tiny"
-                :color="female !== 0 ? '#F472B6' : male !== 0 ? '#60A5FA' : undefined"
-                @click="search(`${getTagNamespace(female, male)}:${tag.replace(/\s+/g, '_')}`, 1)">
-                {{ translateTag(getTagNamespace(female, male), tag).name }}
-              </n-button>
-            </template>
-            {{ getTagTooltip(getTagNamespace(female, male), tag) }}
-          </n-tooltip>
-          <n-button
-            v-if="hiddenTagCount > 0"
-            size="tiny"
-            text
-            type="primary"
-            @click="tagsExpanded = !tagsExpanded">
-            {{
-              tagsExpanded
-                ? t('search_pane.collapse_tags')
-                : t('search_pane.expand_tags', { count: hiddenTagCount })
-            }}
-          </n-button>
-        </div>
-        <div class="flex items-center gap-col-1">
-          <!-- TODO: format the date with i18n -->
-          <div>{{ comic.date }}</div>
-          <div class="ml-auto">{{ comic.files.length }}P</div>
-        </div>
-        <div class="flex mt-auto">
-          <n-button v-if="comic.isDownloaded === true" size="tiny" @click="showComicDownloadDirInFileManager">
-            {{ t('common.open_directory') }}
-          </n-button>
-          <download-button
-            type="primary"
-            class="ml-auto"
-            size="tiny"
-            :comic-id="comic.id"
-            :comic-downloaded="comic.isDownloaded === true" />
-        </div>
+    </div>
+
+    <!-- Content -->
+    <div class="flex-1 min-w-0 flex flex-col gap-1.5">
+      <div
+        class="font-semibold text-base leading-snug line-clamp-2 cursor-pointer hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors"
+        :title="comic.title"
+        v-html="comic.title"
+        @click="openComic(false)"
+        @mousedown.middle.prevent
+        @auxclick.middle="openComic(true)" />
+
+      <!-- Compact Meta Row -->
+      <div class="flex items-center gap-1.5 flex-wrap text-11px text-gray-5 dark:text-gray-4">
+        <span class="px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/8 font-mono">{{ comic.id }}</span>
+        <span class="px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/8 font-medium">{{ comic.files.length }}P</span>
+        <n-tooltip :disabled="!getTagTooltip('type', comic.type)">
+          <template #trigger>
+            <button
+              type="button"
+              class="px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/8 border-0 text-inherit cursor-pointer hover:bg-indigo-500/15 hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors"
+              @click="search(`type:${comic.type.replace(/\s+/g, '_')}`, 1)"
+              @mousedown.middle.prevent
+              @auxclick.middle="search(`type:${comic.type.replace(/\s+/g, '_')}`, 1, { newTab: true, activate: false })">
+              {{ translateTag('type', comic.type).name }}
+            </button>
+          </template>
+          {{ getTagTooltip('type', comic.type) }}
+        </n-tooltip>
+        <button
+          v-if="comic.language !== ''"
+          type="button"
+          class="px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/8 border-0 text-inherit cursor-pointer hover:bg-indigo-500/15 hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors"
+          @click="search(`language:${comic.language.replace(/\s+/g, '_')}`, 1)"
+          @mousedown.middle.prevent
+          @auxclick.middle="search(`language:${comic.language.replace(/\s+/g, '_')}`, 1, { newTab: true, activate: false })">
+          {{ comic.languageLocalname }}
+        </button>
+        <span class="ml-auto">{{ comic.date }}</span>
+      </div>
+
+      <!-- Artists -->
+      <div v-if="comic.artists.length > 0" class="flex items-center gap-1 flex-wrap text-xs">
+        <span class="text-gray-4 text-11px mr-0.5">{{ t('common.artist') }}</span>
+        <n-button
+          v-for="(artist, index) in comic.artists"
+          :key="index"
+          size="tiny"
+          secondary
+          @click="search(`artist:${artist.replace(/\s+/g, '_')}`, 1)"
+          @mousedown.middle.prevent
+          @auxclick.middle="search(`artist:${artist.replace(/\s+/g, '_')}`, 1, { newTab: true, activate: false })">
+          {{ artist }}
+        </n-button>
+      </div>
+
+      <!-- Series -->
+      <div v-if="comic.parodys.length > 0" class="flex items-center gap-1 flex-wrap text-xs">
+        <span class="text-gray-4 text-11px mr-0.5">{{ t('common.series') }}</span>
+        <n-tooltip v-for="(series, index) in comic.parodys" :key="index" :disabled="!getTagTooltip('parody', series)">
+          <template #trigger>
+            <n-button
+              size="tiny"
+              secondary
+              @click="search(`series:${series.replace(/\s+/g, '_')}`, 1)"
+              @mousedown.middle.prevent
+              @auxclick.middle="search(`series:${series.replace(/\s+/g, '_')}`, 1, { newTab: true, activate: false })">
+              {{ translateTag('parody', series).name }}
+            </n-button>
+          </template>
+          {{ getTagTooltip('parody', series) }}
+        </n-tooltip>
+      </div>
+
+      <!-- Tags -->
+      <div v-if="comic.tags.length > 0" class="flex items-center gap-1 flex-wrap">
+        <n-tooltip
+          v-for="({ tag, female, male }, index) in visibleTags"
+          :key="index"
+          :disabled="!getTagTooltip(getTagNamespace(female, male), tag)">
+          <template #trigger>
+            <n-button
+              size="tiny"
+              round
+              :color="female !== 0 ? '#E879A9' : male !== 0 ? '#5AA2F0' : undefined"
+              :secondary="female === 0 && male === 0"
+              @click="search(`${getTagNamespace(female, male)}:${tag.replace(/\s+/g, '_')}`, 1)"
+              @mousedown.middle.prevent
+              @auxclick.middle="
+                search(`${getTagNamespace(female, male)}:${tag.replace(/\s+/g, '_')}`, 1, {
+                  newTab: true,
+                  activate: false,
+                })
+              ">
+              {{ translateTag(getTagNamespace(female, male), tag).name }}
+            </n-button>
+          </template>
+          {{ getTagTooltip(getTagNamespace(female, male), tag) }}
+        </n-tooltip>
+        <n-button
+          v-if="hiddenTagCount > 0"
+          size="tiny"
+          text
+          type="primary"
+          @click="tagsExpanded = !tagsExpanded">
+          {{
+            tagsExpanded
+              ? t('search_pane.collapse_tags')
+              : t('search_pane.expand_tags', { count: hiddenTagCount })
+          }}
+        </n-button>
+      </div>
+
+      <!-- Action Footer -->
+      <div class="flex items-center gap-2 mt-auto pt-1">
+        <n-button
+          v-if="comic.isDownloaded === true && comic.comicDownloadDir"
+          size="tiny"
+          secondary
+          @click="showComicFileInFileManager">
+          <template #icon>
+            <n-icon size="13">
+              <PhFolderOpen />
+            </n-icon>
+          </template>
+          {{ t('common.open_file_location') }}
+        </n-button>
+        <download-button
+          type="primary"
+          class="ml-auto"
+          size="tiny"
+          :comic-id="comic.id"
+          :comic-downloaded="comic.isDownloaded === true" />
       </div>
     </div>
-  </n-card>
+  </div>
 </template>

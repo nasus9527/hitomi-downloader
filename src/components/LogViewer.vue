@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { LogEvent, LogLevel, events, commands } from '../bindings.ts'
-import { useNotification } from 'naive-ui'
 import { onMounted, ref, watch, computed } from 'vue'
 import { appDataDir } from '@tauri-apps/api/path'
 import { path } from '@tauri-apps/api'
@@ -13,8 +12,6 @@ const { t } = useI18n()
 type LogRecord = LogEvent & { id: number; formatedLog: string }
 
 const store = useStore()
-
-const notification = useNotification()
 
 const showing = defineModel<boolean>('showing', { required: true })
 
@@ -62,6 +59,7 @@ const filteredLogs = computed<LogRecord[]>(() => {
 
 watch(showing, async () => {
   if (showing.value) {
+    store.unreadErrorCount = 0
     const result = await commands.getLogsDirSize()
     if (result.status === 'error') {
       console.error(result.error)
@@ -80,13 +78,8 @@ onMounted(async () => {
     }
     logRecords.value.push(logRecord)
 
-    const { level, fields } = logEvent
-    if (level === 'ERROR') {
-      notification.error({
-        title: () => fields['err_title'] as string,
-        description: () => fields['message'] as string,
-        duration: 0,
-      })
+    if (logEvent.level === 'ERROR' && !showing.value) {
+      store.unreadErrorCount += 1
     }
   })
 })

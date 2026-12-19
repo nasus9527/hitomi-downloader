@@ -1,24 +1,30 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { useNotification } from 'naive-ui'
 import { events, commands } from '../bindings.ts'
 import { open } from '@tauri-apps/plugin-dialog'
 import UncompletedProgresses from '../components/UncompletedProgresses.vue'
 import CompletedProgresses from '../components/CompletedProgresses.vue'
 import { useStore } from '../store.ts'
 import { useI18n } from '../utils.ts'
-import { PhFolderOpen, PhGearSix } from '@phosphor-icons/vue'
+import { PhFolderOpen, PhGearSix, PhGauge } from '@phosphor-icons/vue'
 import SettingsDialog from '../components/SettingsDialog.vue'
 import { ProgressData } from '../types.ts'
 
 const { t } = useI18n()
 
 const store = useStore()
+const notification = useNotification()
 
 defineProps<{
-  search: (query: string, pageNum: number) => Promise<void>
+  search: (
+    query: string,
+    pageNum: number,
+    options?: { skipAutoFilter?: boolean; newTab?: boolean; activate?: boolean },
+  ) => Promise<void>
 }>()
 
-const downloadSpeed = ref<string>('')
+const downloadSpeed = ref<string>('0.00 MB/s')
 const settingsDialogShowing = ref<boolean>(false)
 
 onMounted(async () => {
@@ -43,18 +49,23 @@ onMounted(async () => {
         return
       }
 
+      const prevState = progressData.state
       progressData.state = state
       progressData.downloadedImgCount = downloadedImgCount
       progressData.totalImgCount = totalImgCount
 
       if (state === 'Completed') {
         progressData.comic.isDownloaded = true
-
-        await syncPickedComic()
-        await syncComicInSearch(progressData)
+        await syncCompletedComic(progressData)
+      } else if (state === 'Failed' && prevState !== 'Failed') {
+        notification.error({
+          title: () => t('downloading_pane.failed'),
+          description: () => progressData.comic.title,
+          duration: 4000,
+        })
       }
 
-      progressData.percentage = (downloadedImgCount / totalImgCount) * 100
+      progressData.percentage = totalImgCount > 0 ? (downloadedImgCount / totalImgCount) * 100 : 0
 
       let indicator = ''
       if (state === 'Pending') {
@@ -79,35 +90,16 @@ onMounted(async () => {
   })
 })
 
-async function syncPickedComic() {
-  if (store.pickedComic === undefined) {
-    return
-  }
-  const result = await commands.getSyncedComic(store.pickedComic)
+async function syncCompletedComic(progressData: ProgressData) {
+  const result = await commands.getSyncedComic(progressData.comic)
   if (result.status === 'error') {
     console.error(result.error)
     return
   }
-  store.pickedComic = result.data
+  progressData.comic = result.data
+  store.syncComicAcrossTabs(result.data)
 }
 
-async function syncComicInSearch(progressData: ProgressData) {
-  if (store.searchResult === undefined) {
-    return
-  }
-  const comic = store.searchResult.comics.find((comic) => comic.id === progressData.comic.id)
-  if (comic === undefined) {
-    return
-  }
-  const result = await commands.getSyncedComic(comic)
-  if (result.status === 'error') {
-    console.error(result.error)
-    return
-  }
-  Object.assign(comic, { ...result.data })
-}
-
-// Select download directory through dialog
 async function selectDownloadDir() {
   if (store.config === undefined) {
     return
@@ -133,52 +125,76 @@ async function showDownloadDirInFileManager() {
 </script>
 
 <template>
-  <div v-if="store.config !== undefined" class="flex flex-col gap-2">
-    <div class="flex gap-1 box-border px-2 pt-2">
-      <n-input-group>
-        <n-input-group-label size="small">
-          {{ t('common.download_directory') }}
-        </n-input-group-label>
-        <n-input v-model:value="store.config.downloadDir" size="small" readonly @click="selectDownloadDir" />
-        <n-button class="w-9" size="small" @click="showDownloadDirInFileManager">
-          <template #icon>
-            <n-icon size="20">
-              <PhFolderOpen />
-            </n-icon>
+  <div v-if="store.config !== undefined" class="flex flex-col h-full overflow-hidden">
+    <div class="flex items-center gap-1.5 px-3 py-2.5 border-b border-black/6 dark:border-white/6">
+      <n-input-group class="flex-1 min-w-0">
+        <n-input
+          :value="store.config.downloadDir"
+          size="small"
+          readonly
+          class="cursor-pointer"
+          @click="selectDownloadDir" />
+        <n-tooltip trigger="hover">
+          <template #trigger>
+            <n-button size="small" @click="showDownloadDirInFileManager">
+              <template #icon>
+                <n-icon size="16">
+                  <PhFolderOpen />
+                </n-icon>
+              </template>
+            </n-button>
           </template>
-        </n-button>
+          {{ t('common.open_directory') }}
+        </n-tooltip>
       </n-input-group>
-      <n-button @click="settingsDialogShowing = true" size="small">
-        <template #icon>
-          <n-icon size="20">
-            <PhGearSix />
-          </n-icon>
+      <n-tooltip trigger="hover">
+        <template #trigger>
+          <n-button size="small" secondary @click="settingsDialogShowing = true">
+            <template #icon>
+              <n-icon size="16">
+                <PhGearSix />
+              </n-icon>
+            </template>
+          </n-button>
         </template>
         {{ t('settings_dialog.name') }}
-      </n-button>
+      </n-tooltip>
     </div>
 
-    <n-tabs class="h-full overflow-auto" type="line" size="small" animated>
-      <n-tab-pane class="h-full p-0! overflow-auto" name="uncompleted" :tab="t('uncompleted_progresses.name')">
+    <n-tabs class="flex-1 overflow-hidden px-1" pane-class="h-full overflow-auto p-0!" type="line" size="small" animated>
+      <n-tab-pane name="uncompleted" :tab="t('uncompleted_progresses.name')">
         <uncompleted-progresses />
       </n-tab-pane>
-      <n-tab-pane class="h-full p-0! overflow-auto" name="completed" :tab="t('completed_progresses.name')">
+      <n-tab-pane name="completed" :tab="t('completed_progresses.name')">
         <completed-progresses :search="search" />
       </n-tab-pane>
     </n-tabs>
 
-    <span class="ml-auto mr-2 mb-2">{{ t('downloading_pane.download_speed') }}: {{ downloadSpeed }}</span>
+    <div
+      class="flex items-center justify-between px-3 py-2 text-xs text-gray-5 dark:text-gray-4 border-t border-black/6 dark:border-white/6">
+      <span class="truncate">{{ t('common.middle_click_tip') }}</span>
+      <div class="flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/8 font-mono shrink-0">
+        <n-icon size="14">
+          <PhGauge />
+        </n-icon>
+        <span>{{ downloadSpeed }}</span>
+      </div>
+    </div>
 
     <settings-dialog v-model:showing="settingsDialogShowing" />
   </div>
 </template>
 
 <style scoped>
-:deep(.n-progress-content) {
-  @apply h-full;
+:deep(.n-tabs-nav) {
+  @apply px-2;
 }
 
-:deep(.n-tabs-tab) {
-  @apply pt-0;
+:deep(.n-tabs-pane-wrapper) {
+  @apply flex-1 overflow-hidden;
+}
+
+:deep(.n-progress-content) {
+  @apply h-full;
 }
 </style>

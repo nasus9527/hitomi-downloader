@@ -1,27 +1,43 @@
 <script setup lang="tsx">
 import { computed, nextTick, ref, watch } from 'vue'
 import { commands, Suggestion } from '../bindings.ts'
-import { SelectOption, useMessage, useNotification } from 'naive-ui'
+import { InputInst, SelectOption, useMessage } from 'naive-ui'
 import ComicCard from '../components/ComicCard.vue'
 import { useStore } from '../store.ts'
 import { useI18n } from '../utils.ts'
-import { PhMagnifyingGlass, PhArrowRight, PhSlidersHorizontal, PhBookmarkSimple, PhCompass } from '@phosphor-icons/vue'
-import FloatLabelInput from '../components/FloatLabelInput.vue'
+import {
+  PhMagnifyingGlass,
+  PhSlidersHorizontal,
+  PhBookmarkSimple,
+  PhCompass,
+  PhSparkle,
+} from '@phosphor-icons/vue'
 import { appendFilterTags, parseHitomiInput } from '../utils/hitomiUrl.ts'
 import { loadTagTranslationDb, tagDbError, tagDbLoaded, tagDbLoading } from '../utils/tagTranslation.ts'
+import { BrowseSearchEntry } from '../types.ts'
 
 const { t } = useI18n()
-
 const store = useStore()
-
 const message = useMessage()
-const notification = useNotification()
 
 const searchInput = ref<string>('')
-const searchInputRef = ref<InstanceType<typeof FloatLabelInput>>()
-const comicIdInput = ref<string>('')
+const searchInputRef = ref<InputInst>()
 const currentPage = ref<number>(1)
 const comicCardContainerRef = ref<HTMLElement>()
+
+const filterModalShowing = ref<boolean>(false)
+const presetModalShowing = ref<boolean>(false)
+const presetNameInput = ref<string>('')
+const presetQueryInput = ref<string>('')
+
+const activeSearchEntry = computed<BrowseSearchEntry | undefined>(() =>
+  store.activeEntry.kind === 'search' ? store.activeEntry : undefined,
+)
+
+const isCurrentTabLoading = computed<boolean>(() => store.activeTab.loading)
+
+const currentSearchResult = computed(() => activeSearchEntry.value?.searchResult)
+
 const {
   onSuggestionSelect,
   getSearchSuggestions,
@@ -32,19 +48,26 @@ const {
   dropdownY,
 } = useSuggestion()
 
-const searching = ref<boolean>(false)
-const filterModalShowing = ref<boolean>(false)
-const presetModalShowing = ref<boolean>(false)
-const presetNameInput = ref<string>('')
-const presetQueryInput = ref<string>('')
+function syncLocalStateFromActiveEntry() {
+  const entry = activeSearchEntry.value
+  if (!entry) {
+    return
+  }
+  searchInput.value = entry.query
+  currentPage.value = entry.pageNum
+  nextTick(() => {
+    if (comicCardContainerRef.value) {
+      comicCardContainerRef.value.scrollTop = entry.scrollTop
+    }
+  })
+}
 
 watch(
-  () => store.searchResult,
+  [() => store.activeTabId, () => store.activeTab.historyIndex],
   () => {
-    if (comicCardContainerRef.value !== undefined) {
-      comicCardContainerRef.value.scrollTo({ top: 0, behavior: 'instant' })
-    }
+    syncLocalStateFromActiveEntry()
   },
+  { immediate: true },
 )
 
 watch(
@@ -56,30 +79,56 @@ watch(
   },
 )
 
-async function openComicById(comicId: number) {
-  const result = await commands.getComic(comicId)
-  if (result.status === 'error') {
-    console.error(result.error)
-    notification.error({
-      title: result.error.err_title,
-      description: result.error.err_message,
-    })
+function handleScroll() {
+  if (!comicCardContainerRef.value || store.activeEntry.kind !== 'search') {
     return
   }
-
-  store.pickedComic = result.data
-  store.currentTabName = 'comic'
+  store.updateEntryScrollTop(
+    store.activeTabId,
+    store.activeTab.historyIndex,
+    comicCardContainerRef.value.scrollTop,
+  )
 }
 
-async function search(query: string, pageNum: number, options?: { skipAutoFilter?: boolean }) {
-  if (searching.value) {
-    message.warning(() => t('search_pane.searching_warning'))
+async function openComicById(comicId: number, options?: { newTab?: boolean; activate?: boolean }) {
+  const tab = store.activeTab
+  if (!options?.newTab) {
+    tab.loading = true
+  }
+  const result = await commands.getComic(comicId)
+  if (!options?.newTab) {
+    tab.loading = false
+  }
+  if (result.status === 'error') {
+    message.error(() => result.error.err_title)
     return
   }
 
+  store.openComicInTab(result.data, {
+    newTab: options?.newTab,
+    activate: options?.activate ?? !options?.newTab,
+  })
+}
+
+function makeSearchEntry(query: string, pageNum: number): BrowseSearchEntry {
+  return {
+    kind: 'search',
+    title: query || t('common.search_tab_title'),
+    query,
+    pageNum,
+    searchResult: undefined,
+    scrollTop: 0,
+  }
+}
+
+async function search(
+  query: string,
+  pageNum: number,
+  options?: { skipAutoFilter?: boolean; newTab?: boolean; activate?: boolean },
+) {
   const parsed = parseHitomiInput(query)
   if (parsed.type === 'comic') {
-    await openComicById(parsed.comicId)
+    await openComicById(parsed.comicId, options)
     return
   }
 
@@ -89,76 +138,93 @@ async function search(query: string, pageNum: number, options?: { skipAutoFilter
       ? appendFilterTags(parsed.query, store.defaultLanguage, store.autoFilterTags, true)
       : parsed.query
 
-  searchInput.value = finalQuery
-  currentPage.value = targetPage
-  store.currentTabName = 'search'
-  searching.value = true
   suggestionsShowing.value = false
 
-  // TODO: support sort by popularity
-  const result = await commands.search(finalQuery, targetPage, false)
-  if (result.status === 'error') {
-    console.error(result.error)
-    notification.error({
-      title: result.error.err_title,
-      description: result.error.err_message,
-    })
-    searching.value = false
+  const entry = makeSearchEntry(finalQuery, targetPage)
+  let targetTabId: string
+  let entryIndex: number
+
+  if (options?.newTab) {
+    const newTab = store.createNewTab(options.activate ?? false, entry)
+    targetTabId = newTab.id
+    entryIndex = 0
+  } else {
+    const tab = store.activeTab
+    targetTabId = tab.id
+    const current = tab.history[tab.historyIndex]
+    if (current.kind === 'search' && current.query === '' && current.searchResult === undefined) {
+      store.replaceCurrentEntry(tab.id, entry)
+      entryIndex = tab.historyIndex
+    } else if (current.kind === 'search' && current.query === finalQuery && current.pageNum === targetPage) {
+      entryIndex = tab.historyIndex
+    } else {
+      entryIndex = store.pushEntry(tab.id, entry)
+    }
+    searchInput.value = finalQuery
+    currentPage.value = targetPage
+  }
+
+  const targetTab = store.getTabById(targetTabId)
+  if (!targetTab) {
     return
   }
-  store.searchResult = result.data
 
-  searching.value = false
+  targetTab.loading = true
+  const result = await commands.search(finalQuery, targetPage, false)
+  targetTab.loading = false
+
+  if (result.status === 'error') {
+    message.error(() => result.error.err_title)
+    return
+  }
+
+  store.updateSearchEntryResult(targetTabId, entryIndex, result.data)
+  if (targetTabId === store.activeTabId && store.activeTab.historyIndex === entryIndex) {
+    nextTick(() => {
+      if (comicCardContainerRef.value) {
+        comicCardContainerRef.value.scrollTop = 0
+      }
+    })
+  }
 }
 
-async function browseDefault() {
+async function browseDefault(newTab = false) {
   const defaultQuery = appendFilterTags('', store.defaultLanguage, store.autoFilterTags, true)
-  await search(defaultQuery, 1, { skipAutoFilter: true })
+  await search(defaultQuery, 1, { skipAutoFilter: true, newTab, activate: !newTab })
 }
 
 async function handlePageChange(pageNum: number) {
-  if (store.searchResult === undefined || searching.value) {
+  const entry = activeSearchEntry.value
+  const prevResult = entry?.searchResult
+  if (!entry || !prevResult || pageNum === entry.pageNum) {
     return
   }
 
+  const tab = store.activeTab
+  const nextEntry = makeSearchEntry(entry.query, pageNum)
+  const entryIndex = store.pushEntry(tab.id, nextEntry)
   currentPage.value = pageNum
-  searching.value = true
+  searchInput.value = entry.query
 
-  const result = await commands.getPage(store.searchResult.ids, pageNum)
+  tab.loading = true
+  const result = await commands.getPage(prevResult.ids, pageNum)
+  tab.loading = false
+
   if (result.status === 'error') {
-    console.error(result.error)
-    notification.error({
-      title: result.error.err_title,
-      description: result.error.err_message,
-    })
-    searching.value = false
+    message.error(() => result.error.err_title)
     return
   }
 
-  store.searchResult = result.data
-  searching.value = false
-}
-
-async function pickComic() {
-  const parsed = parseHitomiInput(comicIdInput.value)
-  if (parsed.type === 'comic') {
-    await openComicById(parsed.comicId)
-    return
-  }
-
-  if (parsed.isUrl) {
-    await search(comicIdInput.value, 1)
-    return
-  }
-
-  notification.error({
-    title: () => t('search_pane.comic_id_invalid'),
-    description: () => t('search_pane.enter_comic_id_or_url'),
+  store.updateSearchEntryResult(tab.id, entryIndex, result.data)
+  nextTick(() => {
+    if (comicCardContainerRef.value) {
+      comicCardContainerRef.value.scrollTop = 0
+    }
   })
 }
 
 function openPresetModal() {
-  const candidate = searchInput.value.trim() || comicIdInput.value.trim()
+  const candidate = searchInput.value.trim()
   const parsed = parseHitomiInput(candidate)
   presetQueryInput.value = parsed.type === 'search' ? parsed.query : candidate
   presetNameInput.value = ''
@@ -219,13 +285,13 @@ function useSuggestion() {
   const dropdownFocused = ref<boolean>(false)
 
   const dropdownX = computed<number>(() => {
-    const x = searchInputRef.value?.NInputRef?.inputElRef?.getBoundingClientRect().left
+    const x = searchInputRef.value?.inputElRef?.getBoundingClientRect().left
     return x ? x - 2 : 0
   })
 
   const dropdownY = computed<number>(() => {
-    const y = searchInputRef.value?.NInputRef?.inputElRef?.getBoundingClientRect().bottom
-    return y ? y - 2 : 0
+    const y = searchInputRef.value?.inputElRef?.getBoundingClientRect().bottom
+    return y ? y + 4 : 0
   })
 
   watch(suggestionsShowing, (showing) => {
@@ -239,13 +305,13 @@ function useSuggestion() {
       const { s, n, t } = suggestion
       return {
         label: () => (
-          <div class="flex">
-            <span class="font-bold">{s}</span>
-            <span class="text-gray-5 px-1">({n})</span>
-            <span class="ml-auto text-gray-5">{t}</span>
+          <div class="flex items-center gap-1.5">
+            <span class="font-semibold">{s}</span>
+            <span class="text-gray-4 text-xs">({n})</span>
+            <span class="ml-auto text-gray-4 text-xs">{t}</span>
           </div>
         ),
-        key: `${n}:${s.replace(' ', '_')}`,
+        key: `${n}:${s.replace(/\s+/g, '_')}`,
       }
     })
   })
@@ -253,7 +319,7 @@ function useSuggestion() {
   async function getSearchSuggestions() {
     suggestionsShowing.value = false
     let lastWord = searchInput.value.split(' ').pop()
-    if (lastWord === undefined || lastWord === '' || /^https?:\/\//i.test(lastWord)) {
+    if (lastWord === undefined || lastWord === '' || /^https?:\/\//i.test(lastWord) || /^\d+$/.test(lastWord)) {
       suggestions.value = []
       return
     }
@@ -264,12 +330,12 @@ function useSuggestion() {
 
     const result = await commands.getSearchSuggestions(lastWord)
     if (result.status === 'error') {
-      console.error(result.error)
+      console.warn(result.error)
       return
     }
 
     suggestions.value = result.data
-    suggestionsShowing.value = true
+    suggestionsShowing.value = suggestions.value.length > 0
   }
 
   async function onSuggestionSelect(key: string) {
@@ -285,7 +351,7 @@ function useSuggestion() {
     suggestionsShowing.value = false
 
     await nextTick()
-    searchInputRef.value?.NInputRef?.scrollTo({
+    searchInputRef.value?.scrollTo({
       behavior: 'smooth',
       left: 10000,
     })
@@ -306,16 +372,29 @@ defineExpose({ search })
 </script>
 
 <template>
-  <div class="h-full flex flex-col gap-2">
-    <n-input-group class="box-border px-2 pt-2">
-      <FloatLabelInput
-        :label="t('search_pane.search_by_query')"
-        ref="searchInputRef"
-        size="small"
-        v-model:value="searchInput"
-        clearable
-        @keyup="handleSearchInputKeyup"
-        @keydown="handleSearchInputKeydown" />
+  <div class="h-full flex flex-col overflow-hidden">
+    <!-- Top Omnibox + Quick Toolbar -->
+    <div class="px-3 pt-3 pb-2 flex flex-col gap-2 border-b border-black/6 dark:border-white/6 shrink-0">
+      <div class="flex items-center gap-2">
+        <n-input
+          ref="searchInputRef"
+          v-model:value="searchInput"
+          size="medium"
+          clearable
+          :placeholder="t('search_pane.omnibox_placeholder')"
+          @keyup="handleSearchInputKeyup"
+          @keydown="handleSearchInputKeydown">
+          <template #prefix>
+            <n-icon size="17" class="opacity-60 mr-1">
+              <PhMagnifyingGlass />
+            </n-icon>
+          </template>
+        </n-input>
+        <n-button type="primary" size="medium" :loading="isCurrentTabLoading" @click="search(searchInput.trim(), 1)">
+          {{ t('search_pane.name') }}
+        </n-button>
+      </div>
+
       <n-dropdown
         v-if="suggestionsShowing"
         :x="dropdownX"
@@ -325,107 +404,123 @@ defineExpose({ search })
         :options="suggestionOptions"
         @select="onSuggestionSelect"
         @clickoutside="() => (suggestionsShowing = false)" />
-      <n-button :loading="searching" type="primary" class="w-15%" size="small" @click="search(searchInput.trim(), 1)">
-        <template #icon>
-          <n-icon size="22">
-            <PhMagnifyingGlass />
-          </n-icon>
-        </template>
-      </n-button>
-    </n-input-group>
 
-    <n-input-group class="box-border px-2">
-      <FloatLabelInput
-        :label="t('search_pane.search_by_id')"
-        class="text-align-left"
-        size="small"
-        v-model:value="comicIdInput"
-        clearable
-        @keydown.enter="pickComic" />
-      <n-button type="primary" class="w-15%" size="small" @click="pickComic">
-        <template #icon>
-          <n-icon size="22">
-            <PhArrowRight />
-          </n-icon>
-        </template>
-      </n-button>
-    </n-input-group>
+      <div class="flex flex-wrap items-center gap-1.5 text-xs">
+        <n-button
+          size="tiny"
+          secondary
+          type="primary"
+          @click="browseDefault(false)"
+          @mousedown.middle.prevent
+          @auxclick.middle="browseDefault(true)">
+          <template #icon>
+            <n-icon size="14">
+              <PhCompass />
+            </n-icon>
+          </template>
+          {{ t('search_pane.default_browse') }}
+        </n-button>
+        <n-button size="tiny" secondary @click="openPresetModal">
+          <template #icon>
+            <n-icon size="14">
+              <PhBookmarkSimple />
+            </n-icon>
+          </template>
+          {{ t('search_pane.save_preset') }}
+        </n-button>
+        <n-button size="tiny" secondary @click="filterModalShowing = true">
+          <template #icon>
+            <n-icon size="14">
+              <PhSlidersHorizontal />
+            </n-icon>
+          </template>
+          {{ t('search_pane.filter_settings') }}
+        </n-button>
 
-    <div class="box-border px-2 flex flex-wrap items-center gap-1.5 text-xs">
-      <n-button size="tiny" secondary type="primary" :loading="searching" @click="browseDefault">
+        <div class="flex items-center gap-1.5 ml-auto">
+          <span class="text-gray-5 dark:text-gray-4">{{ t('search_pane.auto_filter') }}</span>
+          <n-switch size="small" v-model:value="store.autoFilterEnabled" />
+        </div>
+      </div>
+
+      <div v-if="store.searchPresets.length > 0" class="flex flex-wrap items-center gap-1">
+        <span class="text-11px text-gray-4 mr-0.5">{{ t('search_pane.presets_label') }}</span>
+        <n-tooltip v-for="preset in store.searchPresets" :key="preset.id" trigger="hover">
+          <template #trigger>
+            <n-tag
+              size="small"
+              round
+              closable
+              class="cursor-pointer"
+              type="info"
+              :bordered="false"
+              @click="search(preset.query, 1, { skipAutoFilter: true })"
+              @mousedown.middle.prevent
+              @auxclick.middle.stop="search(preset.query, 1, { skipAutoFilter: true, newTab: true, activate: false })"
+              @close.stop="store.removeSearchPreset(preset.id)">
+              {{ preset.name }}
+            </n-tag>
+          </template>
+          {{ preset.query }}
+        </n-tooltip>
+      </div>
+    </div>
+
+    <!-- Search Results -->
+    <div v-if="isCurrentTabLoading && !currentSearchResult" class="flex-1 flex items-center justify-center">
+      <n-spin size="large" />
+    </div>
+
+    <div
+      v-else-if="currentSearchResult !== undefined"
+      ref="comicCardContainerRef"
+      class="flex-1 overflow-auto p-3 flex flex-col gap-2.5"
+      @scroll="handleScroll">
+      <comic-card
+        v-for="(comic, index) in currentSearchResult.comics"
+        :key="comic.id"
+        :search="search"
+        v-model:comic="currentSearchResult.comics[index]" />
+    </div>
+
+    <div v-else class="flex-1 flex flex-col items-center justify-center gap-3 text-gray-4 px-6 text-center select-none">
+      <div class="w-14 h-14 rounded-2xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center">
+        <n-icon size="28">
+          <PhSparkle />
+        </n-icon>
+      </div>
+      <div class="text-sm font-medium text-gray-6 dark:text-gray-3">{{ t('search_pane.omnibox_placeholder') }}</div>
+      <n-button type="primary" secondary size="small" @click="browseDefault(false)">
         <template #icon>
-          <n-icon size="14">
+          <n-icon size="15">
             <PhCompass />
           </n-icon>
         </template>
         {{ t('search_pane.default_browse') }}
       </n-button>
-      <n-button size="tiny" secondary @click="openPresetModal">
-        <template #icon>
-          <n-icon size="14">
-            <PhBookmarkSimple />
-          </n-icon>
-        </template>
-        {{ t('search_pane.save_preset') }}
-      </n-button>
-      <n-button size="tiny" secondary @click="filterModalShowing = true">
-        <template #icon>
-          <n-icon size="14">
-            <PhSlidersHorizontal />
-          </n-icon>
-        </template>
-        {{ t('search_pane.filter_settings') }}
-      </n-button>
-      <div class="flex items-center gap-1 ml-auto">
-        <span class="text-gray-5">{{ t('search_pane.auto_filter') }}</span>
-        <n-switch size="small" v-model:value="store.autoFilterEnabled" />
-      </div>
     </div>
 
-    <div v-if="store.searchPresets.length > 0" class="box-border px-2 flex flex-wrap items-center gap-1">
-      <span class="text-xs text-gray-5 mr-1">{{ t('search_pane.presets_label') }}:</span>
-      <n-tooltip v-for="preset in store.searchPresets" :key="preset.id" trigger="hover">
-        <template #trigger>
-          <n-tag
-            size="small"
-            closable
-            class="cursor-pointer"
-            type="info"
-            :bordered="false"
-            @click="search(preset.query, 1, { skipAutoFilter: true })"
-            @close.stop="store.removeSearchPreset(preset.id)">
-            {{ preset.name }}
-          </n-tag>
-        </template>
-        {{ preset.query }}
-      </n-tooltip>
-    </div>
-
+    <!-- Pagination Footer -->
     <div
-      v-if="store.searchResult !== undefined"
-      ref="comicCardContainerRef"
-      class="flex flex-col gap-row-2 overflow-auto box-border px-2 flex-1">
-      <comic-card
-        v-for="(comic, index) in store.searchResult.comics"
-        :key="comic.id"
-        :search="search"
-        v-model:comic="store.searchResult.comics[index]" />
-    </div>
-
-    <div
-      v-if="store.searchResult !== undefined"
-      class="box-border p-2 pt-0 mt-auto flex items-center justify-between gap-2 flex-wrap">
+      v-if="currentSearchResult !== undefined"
+      class="px-3 py-2 border-t border-black/6 dark:border-white/6 flex items-center justify-between gap-2 flex-wrap shrink-0">
       <n-pagination
-        :page-count="store.searchResult.totalPage"
+        size="small"
+        :page-count="currentSearchResult.totalPage"
         :page="currentPage"
         @update:page="handlePageChange" />
-      <span class="text-xs text-gray-5 whitespace-nowrap">
-        {{ t('search_pane.total_results', { count: store.searchResult.ids.length }) }}
+      <span class="text-xs text-gray-5 dark:text-gray-4 whitespace-nowrap">
+        {{ t('search_pane.total_results', { count: currentSearchResult.ids.length }) }}
       </span>
     </div>
 
-    <n-modal v-model:show="presetModalShowing" preset="card" class="w-420px max-w-90vw" :title="t('search_pane.save_preset_title')">
-      <div class="flex flex-col gap-2">
+    <!-- Save Preset Modal -->
+    <n-modal
+      v-model:show="presetModalShowing"
+      preset="card"
+      class="w-420px max-w-90vw"
+      :title="t('search_pane.save_preset_title')">
+      <div class="flex flex-col gap-2.5">
         <div>
           <div class="text-xs text-gray-5 mb-1">{{ t('search_pane.preset_name') }}</div>
           <n-input
@@ -443,14 +538,19 @@ defineExpose({ search })
             :autosize="{ minRows: 2, maxRows: 4 }"
             :placeholder="t('search_pane.preset_query_placeholder')" />
         </div>
-        <div class="flex justify-end gap-2 mt-2">
+        <div class="flex justify-end gap-2 mt-1">
           <n-button size="small" @click="presetModalShowing = false">{{ t('common.cancel') }}</n-button>
           <n-button size="small" type="primary" @click="savePreset">{{ t('search_pane.save_preset') }}</n-button>
         </div>
       </div>
     </n-modal>
 
-    <n-modal v-model:show="filterModalShowing" preset="card" class="w-460px max-w-90vw" :title="t('search_pane.filter_settings')">
+    <!-- Filter & Tag Translation Settings Modal -->
+    <n-modal
+      v-model:show="filterModalShowing"
+      preset="card"
+      class="w-460px max-w-90vw"
+      :title="t('search_pane.filter_settings')">
       <div class="flex flex-col gap-3">
         <div>
           <div class="text-xs text-gray-5 mb-1">{{ t('search_pane.default_language') }}</div>
@@ -470,7 +570,7 @@ defineExpose({ search })
             :autosize="{ minRows: 2, maxRows: 5 }"
             :placeholder="t('search_pane.exclude_tags_placeholder')" />
         </div>
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <span class="text-sm">{{ t('search_pane.tag_translation') }}</span>
             <n-switch size="small" v-model:value="store.enableTagTranslation" />
@@ -494,9 +594,7 @@ defineExpose({ search })
           <n-button size="small" secondary @click="store.resetFilterDefaults">
             {{ t('search_pane.reset_defaults') }}
           </n-button>
-          <n-button size="small" type="primary" @click="filterModalShowing = false">
-            OK
-          </n-button>
+          <n-button size="small" type="primary" @click="filterModalShowing = false">OK</n-button>
         </div>
       </div>
     </n-modal>

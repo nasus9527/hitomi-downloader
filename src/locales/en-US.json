@@ -16,7 +16,14 @@
     "select_all": "Select All",
     "continue": "Continue",
     "pause": "Pause",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "open_file_location": "Open Location",
+    "new_tab": "New Tab",
+    "close_tab": "Close Tab",
+    "go_back": "Back (Mouse Back)",
+    "go_forward": "Forward (Mouse Forward)",
+    "search_tab_title": "Search",
+    "middle_click_tip": "Middle-click to open in background tab"
   },
   "app_content": {
     "save_config_success": "Config saved",
@@ -53,8 +60,8 @@
     "custom_proxy": "Custom",
     "open_config_directory": "Open Config Folder",
     "directory_format": {
-      "name": "Folder Format",
-      "directory_level_tips": "Use the forward slash {slash} to separate directory levels",
+      "name": "File Format",
+      "directory_level_tips": "Use {slash} for subfolders; output is always saved as {'{'}ID{'}'} Name.cbz",
       "available_fields": "Available Fields",
       "id": "Comic ID",
       "title": "Comic Title",
@@ -63,12 +70,13 @@
       "language": "Language Name",
       "language_localname": "Localized Language Name",
       "for_example": "For example",
-      "directory_result": "Download comic 2829145 will create 3 nested folders:"
+      "directory_result": "Download comic 2829145 will be packed and saved as:"
     }
   },
   "search_pane": {
     "name": "Search",
     "search_by_query": "Keywords / Search URL",
+    "omnibox_placeholder": "Enter keywords, tags, comic ID, or paste any hitomi.la search / gallery URL...",
     "search_by_id": "Comic ID / Any URL",
     "searching": "Searching...",
     "searching_warning": "Search is processing, please try again later",
@@ -134,7 +142,8 @@
     "cancelled": "Cancelled",
     "completed": "Completed",
     "failed": "Failed",
-    "download_speed": "Download Speed"
+    "download_speed": "Download Speed",
+    "download_failed_toast": "Download failed: {title}"
   },
   "uncompleted_progresses": {
     "name": "Downloading",

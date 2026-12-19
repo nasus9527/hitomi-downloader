@@ -23,4 +23,16 @@ impl CommandError {
             err_message: string_chain,
         }
     }
+
+    pub fn silent<E>(err_title: &str, err: E) -> Self
+    where
+        E: Into<anyhow::Error>,
+    {
+        let string_chain = err.into().to_string_chain();
+        tracing::debug!(err_title, message = string_chain);
+        Self {
+            err_title: err_title.to_string(),
+            err_message: string_chain,
+        }
+    }
 }

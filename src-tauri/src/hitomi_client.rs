@@ -160,22 +160,60 @@ impl HitomiClient {
         file: &GalleryFiles,
         thumbnail: bool,
     ) -> anyhow::Result<Bytes> {
-        let url = if thumbnail {
-            hitomi::url_from_url_from_hash(
-                gallery_id,
-                file,
-                Some("webpbigtn"),
-                Some("webp"),
-                Some("tn"),
-            )
-            .await
-            .context("Failed to get thumbnail url")?
-        } else {
-            hitomi::image_url_from_image(gallery_id, file, hitomi::Ext::Webp)
+        if thumbnail {
+            let mut last_err: Option<anyhow::Error> = None;
+
+            for dir in ["webpsmalltn", "webpbigtn"] {
+                match hitomi::url_from_url_from_hash(
+                    gallery_id,
+                    file,
+                    Some(dir),
+                    Some("webp"),
+                    Some("tn"),
+                )
                 .await
-                .context("Failed to get preview image url")?
-        };
-        self.get_cover_data(&url).await
+                {
+                    Ok(url) => match self.get_cover_data(&url).await {
+                        Ok(data) => return Ok(data),
+                        Err(err) => {
+                            tracing::debug!(
+                                "Thumbnail fallback `{dir}` failed for gallery `{gallery_id}`: {err}"
+                            );
+                            last_err = Some(err);
+                        }
+                    },
+                    Err(err) => {
+                        last_err = Some(err);
+                    }
+                }
+            }
+
+            let full_url = hitomi::image_url_from_image(gallery_id, file, hitomi::Ext::Webp)
+                .await
+                .context("Failed to get fallback preview image url")?;
+            return self
+                .get_cover_data(&full_url)
+                .await
+                .or_else(|err| Err(last_err.unwrap_or(err)));
+        }
+
+        let webp_url = hitomi::image_url_from_image(gallery_id, file, hitomi::Ext::Webp)
+            .await
+            .context("Failed to get preview image url")?;
+        match self.get_cover_data(&webp_url).await {
+            Ok(data) => Ok(data),
+            Err(webp_err) => {
+                if file.hasavif != 0 {
+                    let avif_url =
+                        hitomi::image_url_from_image(gallery_id, file, hitomi::Ext::Avif)
+                            .await
+                            .context("Failed to get avif preview image url")?;
+                    self.get_cover_data(&avif_url).await
+                } else {
+                    Err(webp_err)
+                }
+            }
+        }
     }
 
     pub async fn fetch_tag_translation_db(&self) -> anyhow::Result<String> {
