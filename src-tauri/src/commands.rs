@@ -12,8 +12,10 @@ use crate::{
     config::Config,
     download_manager::DownloadManager,
     errors::{CommandError, CommandResult},
+    everything::{self, EverythingSearchResultItem, EverythingStatus},
     export,
     extensions::AnyhowErrorToStringChain,
+    history::{DownloadHistory, DownloadHistoryRecord},
     hitomi::{GalleryFiles, Suggestion},
     hitomi_client::HitomiClient,
     logger,
@@ -489,4 +491,67 @@ pub async fn get_tag_translation_db(
             Err(CommandError::silent("Failed to fetch tag translation db", err))
         }
     }
+}
+
+#[allow(clippy::needless_pass_by_value)]
+#[tauri::command(async)]
+#[specta::specta]
+pub fn get_download_history(history: State<DownloadHistory>) -> Vec<DownloadHistoryRecord> {
+    history.get_all()
+}
+
+#[allow(clippy::needless_pass_by_value)]
+#[tauri::command(async)]
+#[specta::specta]
+pub fn remove_download_history(history: State<DownloadHistory>, id: i32) -> CommandResult<()> {
+    history
+        .remove(id)
+        .map_err(|err| CommandError::from("Failed to remove download history", err))
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn search_everything(
+    query: String,
+    archives_only: bool,
+    limit: usize,
+) -> CommandResult<Vec<EverythingSearchResultItem>> {
+    everything::search_files(query, archives_only, limit)
+        .await
+        .map_err(|err| CommandError::silent("Everything search failed", err))
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn get_everything_status() -> EverythingStatus {
+    everything::get_status()
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn open_in_everything(query: String) -> CommandResult<()> {
+    everything::open_in_everything(&query)
+        .map_err(|err| CommandError::silent("Failed to open Everything", err))
+}
+
+#[allow(clippy::needless_pass_by_value)]
+#[tauri::command(async)]
+#[specta::specta]
+pub fn open_local_file(app: AppHandle, path: String) -> CommandResult<()> {
+    everything::open_file_default(&app, &path)
+        .map_err(|err| CommandError::silent("Failed to open file", err))
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn rename_local_file(path: String, new_name: String) -> CommandResult<String> {
+    everything::rename_file(&path, &new_name)
+        .map_err(|err| CommandError::silent("Failed to rename file", err))
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn delete_local_file(path: String, to_recycle_bin: bool) -> CommandResult<()> {
+    everything::delete_file(&path, to_recycle_bin)
+        .map_err(|err| CommandError::silent("Failed to delete file", err))
 }

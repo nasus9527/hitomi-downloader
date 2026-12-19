@@ -10,6 +10,7 @@ use walkdir::WalkDir;
 use crate::{
     config::Config,
     hitomi::{url_from_url_from_hash, GalleryFiles, GalleryInfo},
+    history::DownloadHistory,
 };
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize, Type)]
@@ -164,36 +165,41 @@ impl Comic {
     /// - `is_downloaded`: Set to true if the corresponding `.cbz` file is found
     pub fn update_fields(&mut self, app: &AppHandle) -> anyhow::Result<()> {
         let download_dir = app.state::<RwLock<Config>>().read().download_dir.clone();
-        if !download_dir.exists() {
-            return Ok(());
+        if download_dir.exists() {
+            let id_prefix = format!("{{{}}}", self.id);
+
+            for entry in WalkDir::new(&download_dir)
+                .into_iter()
+                .filter_map(Result::ok)
+            {
+                let path = entry.path();
+                if path.is_dir() {
+                    continue;
+                }
+                let is_cbz = path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(|ext| ext.eq_ignore_ascii_case("cbz"))
+                    .unwrap_or(false);
+                if !is_cbz {
+                    continue;
+                }
+                let file_name = entry.file_name().to_string_lossy();
+                if !file_name.starts_with(&id_prefix) {
+                    continue;
+                }
+
+                self.comic_download_dir = Some(path.to_path_buf());
+                self.is_downloaded = Some(true);
+                return Ok(());
+            }
         }
 
-        let id_prefix = format!("{{{}}}", self.id);
-
-        for entry in WalkDir::new(&download_dir)
-            .into_iter()
-            .filter_map(Result::ok)
-        {
-            let path = entry.path();
-            if path.is_dir() {
-                continue;
-            }
-            let is_cbz = path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .map(|ext| ext.eq_ignore_ascii_case("cbz"))
-                .unwrap_or(false);
-            if !is_cbz {
-                continue;
-            }
-            let file_name = entry.file_name().to_string_lossy();
-            if !file_name.starts_with(&id_prefix) {
-                continue;
-            }
-
-            self.comic_download_dir = Some(path.to_path_buf());
+        // Fall back to permanent download history even if the CBZ was moved or deleted
+        let history = app.state::<DownloadHistory>();
+        if history.contains_id(self.id) {
             self.is_downloaded = Some(true);
-            break;
+            self.comic_download_dir = history.get_existing_cbz_path(self.id);
         }
 
         Ok(())

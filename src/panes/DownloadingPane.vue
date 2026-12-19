@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useNotification } from 'naive-ui'
 import { events, commands } from '../bindings.ts'
 import { open } from '@tauri-apps/plugin-dialog'
 import UncompletedProgresses from '../components/UncompletedProgresses.vue'
 import CompletedProgresses from '../components/CompletedProgresses.vue'
+import EverythingPanel from '../components/EverythingPanel.vue'
 import { useStore } from '../store.ts'
 import { useI18n } from '../utils.ts'
 import { PhFolderOpen, PhGearSix, PhGauge } from '@phosphor-icons/vue'
@@ -26,6 +27,12 @@ defineProps<{
 
 const downloadSpeed = ref<string>('0.00 MB/s')
 const settingsDialogShowing = ref<boolean>(false)
+
+const uncompletedCount = computed<number>(
+  () => Array.from(store.progresses.values()).filter((p) => p.state !== 'Completed').length,
+)
+
+const historyCount = computed<number>(() => store.downloadHistory.length)
 
 onMounted(async () => {
   await events.downloadSpeedEvent.listen(async ({ payload: { speed } }) => {
@@ -57,6 +64,7 @@ onMounted(async () => {
       if (state === 'Completed') {
         progressData.comic.isDownloaded = true
         await syncCompletedComic(progressData)
+        await store.loadDownloadHistory()
       } else if (state === 'Failed' && prevState !== 'Failed') {
         notification.error({
           title: () => t('downloading_pane.failed'),
@@ -161,12 +169,39 @@ async function showDownloadDirInFileManager() {
       </n-tooltip>
     </div>
 
-    <n-tabs class="flex-1 overflow-hidden px-1" pane-class="h-full overflow-auto p-0!" type="line" size="small" animated>
-      <n-tab-pane name="uncompleted" :tab="t('uncompleted_progresses.name')">
+    <n-tabs
+      v-model:value="store.rightSidebarTab"
+      class="flex-1 overflow-hidden px-1"
+      pane-class="h-full overflow-auto p-0!"
+      type="line"
+      size="small"
+      animated>
+      <n-tab-pane
+        name="uncompleted"
+        :tab="
+          uncompletedCount > 0
+            ? `${t('uncompleted_progresses.name')} (${uncompletedCount})`
+            : t('uncompleted_progresses.name')
+        ">
         <uncompleted-progresses />
       </n-tab-pane>
-      <n-tab-pane name="completed" :tab="t('completed_progresses.name')">
+      <n-tab-pane
+        name="completed"
+        :tab="
+          historyCount > 0
+            ? `${t('completed_progresses.name')} (${historyCount})`
+            : t('completed_progresses.name')
+        ">
         <completed-progresses :search="search" />
+      </n-tab-pane>
+      <n-tab-pane
+        name="everything"
+        :tab="
+          store.everythingResults.length > 0
+            ? `${t('everything_panel.tab_name')} (${store.everythingResults.length})`
+            : t('everything_panel.tab_name')
+        ">
+        <everything-panel />
       </n-tab-pane>
     </n-tabs>
 

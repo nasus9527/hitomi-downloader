@@ -1,5 +1,12 @@
 import { defineStore } from 'pinia'
-import { Comic, commands, Config, SearchResult } from './bindings.ts'
+import {
+  Comic,
+  commands,
+  Config,
+  DownloadHistoryRecord,
+  EverythingSearchResultItem,
+  SearchResult,
+} from './bindings.ts'
 import { computed, ref, watch } from 'vue'
 import { BrowseHistoryEntry, BrowseTab, CurrentTabName, ProgressData } from './types.ts'
 
@@ -25,6 +32,7 @@ const STORAGE_KEYS = {
   autoFilterTags: 'hd_auto_filter_tags',
   autoFilterEnabled: 'hd_auto_filter_enabled',
   enableTagTranslation: 'hd_enable_tag_translation',
+  everythingArchivesOnly: 'hd_everything_archives_only',
   searchPresets: 'hd_search_presets',
 } as const
 
@@ -97,6 +105,20 @@ export const useStore = defineStore('store', () => {
   const covers = ref<Map<number, string>>(new Map())
   const searchResult = ref<SearchResult>()
   const unreadErrorCount = ref<number>(0)
+
+  const downloadHistory = ref<DownloadHistoryRecord[]>([])
+  const downloadedHistoryIds = computed<Set<number>>(
+    () => new Set(downloadHistory.value.map((item) => item.id)),
+  )
+
+  const rightSidebarTab = ref<'uncompleted' | 'completed' | 'everything'>('uncompleted')
+  const everythingAvailable = ref<boolean>(false)
+  const everythingEsPath = ref<string | null>(null)
+  const everythingQuery = ref<string>('')
+  const everythingArchivesOnly = ref<boolean>(loadBoolean(STORAGE_KEYS.everythingArchivesOnly, true))
+  const everythingResults = ref<EverythingSearchResultItem[]>([])
+  const everythingSearching = ref<boolean>(false)
+  const everythingError = ref<string>('')
 
   const tabs = ref<BrowseTab[]>([createInitialTab()])
   const activeTabId = ref<string>(tabs.value[0].id)
@@ -323,6 +345,71 @@ export const useStore = defineStore('store', () => {
     }
   })
 
+  watch(everythingArchivesOnly, (val) => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.everythingArchivesOnly, String(val))
+    } catch {
+      // ignore storage errors
+    }
+  })
+
+  async function loadDownloadHistory() {
+    try {
+      downloadHistory.value = await commands.getDownloadHistory()
+    } catch (err) {
+      console.warn('Failed to load download history:', err)
+    }
+  }
+
+  async function removeHistoryRecord(id: number) {
+    const result = await commands.removeDownloadHistory(id)
+    if (result.status === 'error') {
+      console.error(result.error)
+      return
+    }
+    downloadHistory.value = downloadHistory.value.filter((item) => item.id !== id)
+  }
+
+  async function initEverything() {
+    try {
+      const status = await commands.getEverythingStatus()
+      everythingAvailable.value = status.available
+      everythingEsPath.value = status.esPath
+    } catch (err) {
+      console.warn('Failed to check Everything status:', err)
+      everythingAvailable.value = false
+      everythingEsPath.value = null
+    }
+  }
+
+  async function runEverythingSearch(query: string, switchTab = true) {
+    const trimmed = query.trim()
+    if (!trimmed) {
+      return
+    }
+
+    everythingQuery.value = trimmed
+    if (switchTab) {
+      rightSidebarTab.value = 'everything'
+    }
+
+    everythingSearching.value = true
+    everythingError.value = ''
+
+    try {
+      const result = await commands.searchEverything(trimmed, everythingArchivesOnly.value, 50)
+      if (result.status === 'error') {
+        everythingError.value = result.error.err_message || result.error.err_title
+        everythingResults.value = []
+        return
+      }
+      everythingResults.value = result.data
+      everythingAvailable.value = true
+    } finally {
+      everythingSearching.value = false
+    }
+  }
+
   watch(
     searchPresets,
     (val) => {
@@ -379,6 +466,20 @@ export const useStore = defineStore('store', () => {
     loadCover,
     searchResult,
     unreadErrorCount,
+    downloadHistory,
+    downloadedHistoryIds,
+    loadDownloadHistory,
+    removeHistoryRecord,
+    rightSidebarTab,
+    everythingAvailable,
+    everythingEsPath,
+    everythingQuery,
+    everythingArchivesOnly,
+    everythingResults,
+    everythingSearching,
+    everythingError,
+    initEverything,
+    runEverythingSearch,
     tabs,
     activeTabId,
     activeTab,

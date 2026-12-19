@@ -149,6 +149,60 @@ async getTagTranslationDb(forceRefresh: boolean) : Promise<Result<string, Comman
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+async getDownloadHistory() : Promise<DownloadHistoryRecord[]> {
+    return await TAURI_INVOKE("get_download_history");
+},
+async removeDownloadHistory(id: number) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_download_history", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async searchEverything(query: string, archivesOnly: boolean, limit: number) : Promise<Result<EverythingSearchResultItem[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("search_everything", { query, archivesOnly, limit }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getEverythingStatus() : Promise<EverythingStatus> {
+    return await TAURI_INVOKE("get_everything_status");
+},
+async openInEverything(query: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_in_everything", { query }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async openLocalFile(path: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_local_file", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async renameLocalFile(path: string, newName: string) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rename_local_file", { path, newName }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteLocalFile(path: string, toRecycleBin: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_local_file", { path, toRecycleBin }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -179,6 +233,9 @@ export type Comic = { id: number; title: string; japaneseTitle: string; language
 export type CommandError = { err_title: string; err_message: string }
 export type Config = { downloadDir: string; exportDir: string; enableFileLogger: boolean; downloadFormat: DownloadFormat; dirFmt: string; proxyHost: string; proxyMode: ProxyMode; proxyPort: number }
 export type DownloadFormat = "Webp" | "Avif"
+export type DownloadHistoryRecord = { id: number; title: string; artists: string[]; type: string; languageLocalname: string; pageCount: number; coverUrl: string; downloadedAt: string; cbzPath: string | null }
+export type EverythingSearchResultItem = { path: string; name: string; dir: string; isDir: boolean; size: number; modifiedAt: string }
+export type EverythingStatus = { available: boolean; esPath: string | null; everythingExe: string | null }
 export type DownloadSpeedEvent = { speed: string }
 export type DownloadTaskEvent = { event: "Create"; data: { state: DownloadTaskState; comic: Comic; downloadedImgCount: number; totalImgCount: number } } | { event: "Update"; data: { comicId: number; state: DownloadTaskState; downloadedImgCount: number; totalImgCount: number } }
 export type DownloadTaskState = "Pending" | "Downloading" | "Paused" | "Cancelled" | "Completed" | "Failed"

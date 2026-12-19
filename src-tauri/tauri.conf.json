@@ -13,8 +13,11 @@
     "windows": [
       {
         "title": "hitomi-downloader",
-        "width": 800,
-        "height": 600
+        "width": 1240,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 620,
+        "center": true
       }
     ],
     "security": {

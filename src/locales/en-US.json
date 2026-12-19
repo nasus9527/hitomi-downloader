@@ -23,7 +23,16 @@
     "go_back": "Back (Mouse Back)",
     "go_forward": "Forward (Mouse Forward)",
     "search_tab_title": "Search",
-    "middle_click_tip": "Middle-click to open in background tab"
+    "middle_click_tip": "Middle-click to open in background tab",
+    "everything_exact": "In NAS/Local ({count})",
+    "everything_similar": "Possible Dup ({count})",
+    "ever_downloaded": "Downloaded Before",
+    "search_in_everything": "Search in Everything",
+    "everything_matches_title": "Matching files found by Everything",
+    "everything_click_to_reveal": "Click to reveal file",
+    "remove_history": "Remove",
+    "history_search_placeholder": "Filter history by title / ID / artist...",
+    "history_empty": "No download history yet"
   },
   "app_content": {
     "save_config_success": "Config saved",
@@ -59,6 +68,11 @@
     "no_proxy": "No Proxy",
     "custom_proxy": "Custom",
     "open_config_directory": "Open Config Folder",
+    "everything_dedup": "Everything Auto-Deduplication",
+    "everything_status": "Everything Status",
+    "everything_connected": "Connected (es.exe)",
+    "everything_unavailable": "Running Everything / es.exe not detected",
+    "everything_recheck": "Recheck",
     "directory_format": {
       "name": "File Format",
       "directory_level_tips": "Use {slash} for subfolders; output is always saved as {'{'}ID{'}'} Name.cbz",
@@ -156,5 +170,32 @@
     "quick_download": "Download",
     "resume_download": "Resume",
     "download_again": "Re-download"
+  },
+  "everything_panel": {
+    "tab_name": "Everything",
+    "search_placeholder": "Select text or type keywords to search NAS / local...",
+    "search_btn": "Search",
+    "archives_only": "Archives/PDF",
+    "connected": "es.exe ready",
+    "unavailable": "es.exe not found",
+    "open_external": "Open App",
+    "selection_search": "Everything Search",
+    "no_matches": "No matching files found",
+    "empty_hint": "Highlight any title text and click the floating button to search",
+    "result_count": "{count} files found",
+    "right_click_hint": "Dbl-click open / Right-click menu",
+    "menu_open": "Open File",
+    "menu_reveal": "Reveal in Explorer",
+    "menu_copy_path": "Copy Full Path",
+    "menu_copy_name": "Copy File Name",
+    "menu_rename": "Rename",
+    "menu_recycle": "Move to Recycle Bin",
+    "menu_delete_permanent": "Delete Permanently",
+    "confirm_recycle_title": "Move to Recycle Bin?",
+    "confirm_delete_title": "Delete Permanently? (Cannot be undone)",
+    "copied": "Copied",
+    "copy_failed": "Copy failed",
+    "renamed": "Renamed",
+    "deleted": "Deleted"
   }
 }

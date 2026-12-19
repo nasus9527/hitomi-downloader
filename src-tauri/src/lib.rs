@@ -2,9 +2,11 @@ mod commands;
 mod config;
 mod download_manager;
 mod errors;
+mod everything;
 mod events;
 mod export;
 mod extensions;
+mod history;
 mod hitomi;
 mod hitomi_client;
 mod logger;
@@ -15,6 +17,7 @@ use anyhow::Context;
 use config::Config;
 use download_manager::DownloadManager;
 use events::{DownloadSpeedEvent, DownloadTaskEvent, ExportCbzEvent, ExportPdfEvent, LogEvent};
+use history::DownloadHistory;
 use hitomi_client::HitomiClient;
 use parking_lot::RwLock;
 use tauri::{Manager, Wry};
@@ -49,6 +52,14 @@ pub fn run() {
             get_synced_comic,
             get_preview_image_data,
             get_tag_translation_db,
+            get_download_history,
+            remove_download_history,
+            search_everything,
+            get_everything_status,
+            open_in_everything,
+            open_local_file,
+            rename_local_file,
+            delete_local_file,
         ])
         .events(tauri_specta::collect_events![
             LogEvent,
@@ -90,6 +101,9 @@ pub fn run() {
 
             let config = RwLock::new(Config::new(app.handle())?);
             app.manage(config);
+
+            let history = DownloadHistory::new(app.handle())?;
+            app.manage(history);
 
             let hitomi_client = HitomiClient::new(app.handle().clone());
             app.manage(hitomi_client);

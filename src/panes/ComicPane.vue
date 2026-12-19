@@ -4,9 +4,10 @@ import { Comic, commands } from '../bindings.ts'
 import { computed, watch, ref, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from '../utils.ts'
 import DownloadButton from '../components/DownloadButton.vue'
-import { PhArrowClockwise, PhArrowLeft, PhCaretLeft, PhCaretRight, PhFolderOpen, PhX } from '@phosphor-icons/vue'
+import { PhArrowClockwise, PhArrowLeft, PhCaretLeft, PhCaretRight, PhFolderOpen, PhMagnifyingGlass, PhX } from '@phosphor-icons/vue'
 import ComicCard from '../components/ComicCard.vue'
 import { translateTag } from '../utils/tagTranslation.ts'
+import { formatHitomiDate } from '../utils/formatDate.ts'
 
 const INITIAL_PREVIEW_COUNT = 8
 const LOAD_MORE_STEP = 8
@@ -46,6 +47,14 @@ const activeComic = computed<Comic | undefined>(() =>
 
 const cover = computed<string | undefined>(() =>
   activeComic.value ? store.covers.get(activeComic.value.id) : undefined,
+)
+
+const formattedDate = computed(() => (activeComic.value ? formatHitomiDate(activeComic.value.date) : ''))
+
+const isInHistory = computed(() =>
+  activeComic.value
+    ? activeComic.value.isDownloaded === true || store.downloadedHistoryIds.has(activeComic.value.id)
+    : false,
 )
 
 const previewIndices = computed<number[]>(() => {
@@ -332,15 +341,26 @@ async function reloadRelatedComics(comic: Comic) {
   await Promise.all(promises)
 }
 
+async function revealPath(targetPath: string) {
+  const result = await commands.showPathInFileManager(targetPath)
+  if (result.status === 'error') {
+    console.error(result.error)
+  }
+}
+
 async function showComicFileInFileManager() {
   const targetPath = activeComic.value?.comicDownloadDir
   if (!targetPath) {
     return
   }
-  const result = await commands.showPathInFileManager(targetPath)
-  if (result.status === 'error') {
-    console.error(result.error)
+  await revealPath(targetPath)
+}
+
+async function searchInEverything() {
+  if (!activeComic.value) {
+    return
   }
+  await store.runEverythingSearch(activeComic.value.title, true)
 }
 </script>
 
@@ -348,7 +368,7 @@ async function showComicFileInFileManager() {
   <div v-if="activeComic" class="h-full flex flex-col overflow-hidden">
     <!-- Sticky Top Action Bar -->
     <div
-      class="px-3 py-2 flex items-center justify-between gap-2 border-b border-black/8 dark:border-white/8 bg-black/[0.02] dark:bg-white/[0.02] shrink-0">
+      class="px-4 py-2 flex items-center justify-between gap-2 border-b border-black/8 dark:border-white/8 bg-white dark:bg-[#17181E] shrink-0">
       <div class="flex items-center gap-2 min-w-0">
         <n-button size="small" secondary @click="handleBack">
           <template #icon>
@@ -361,11 +381,25 @@ async function showComicFileInFileManager() {
         <span class="px-2 py-0.5 rounded-full text-xs bg-black/5 dark:bg-white/8 font-mono shrink-0">
           #{{ activeComic.id }}
         </span>
-        <span class="px-2 py-0.5 rounded-full text-xs bg-black/5 dark:bg-white/8 shrink-0">
+        <span
+          class="px-2.5 py-0.5 rounded-full text-xs bg-amber-500/20 text-amber-700 dark:text-amber-300 font-bold shrink-0">
           {{ activeComic.files.length }}P
         </span>
       </div>
       <div class="flex items-center gap-2 shrink-0">
+        <n-tooltip trigger="hover">
+          <template #trigger>
+            <n-button size="small" quaternary @click="searchInEverything">
+              <template #icon>
+                <n-icon size="15">
+                  <PhMagnifyingGlass />
+                </n-icon>
+              </template>
+              Everything
+            </n-button>
+          </template>
+          {{ t('common.search_in_everything') }}
+        </n-tooltip>
         <n-button
           v-if="activeComic.isDownloaded && activeComic.comicDownloadDir"
           size="small"
@@ -382,15 +416,15 @@ async function showComicFileInFileManager() {
           size="small"
           type="primary"
           :comic-id="activeComic.id"
-          :comic-downloaded="activeComic.isDownloaded === true" />
+          :comic-downloaded="isInHistory" />
       </div>
     </div>
 
     <!-- Scrollable Body -->
-    <div ref="containerRef" class="flex-1 overflow-auto p-3 flex flex-col gap-4" @scroll="handleScroll">
+    <div ref="containerRef" class="flex-1 overflow-auto p-4 flex flex-col gap-3.5 bg-[#F4F5F7] dark:bg-[#111215]" @scroll="handleScroll">
       <!-- Hero Metadata Card -->
       <div
-        class="flex gap-4 p-3 rounded-2xl border border-black/8 dark:border-white/8 bg-white dark:bg-white/[0.03]">
+        class="flex gap-4 p-4 rounded-2xl border border-black/[0.07] dark:border-white/[0.07] bg-white dark:bg-[#1C1E24] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
         <div
           class="w-40 shrink-0 rounded-xl overflow-hidden bg-black/5 dark:bg-white/5 flex items-center justify-center self-start aspect-[3/4]">
           <img v-if="cover !== undefined" class="w-full h-full object-cover" :src="cover" alt="" />
@@ -402,9 +436,9 @@ async function showComicFileInFileManager() {
         </div>
 
         <div class="flex-1 min-w-0 flex flex-col gap-2">
-          <div class="font-bold text-xl leading-snug">{{ activeComic.title }}</div>
+          <div class="font-bold text-xl leading-snug select-text">{{ activeComic.title }}</div>
           <div class="flex items-center gap-2 flex-wrap text-xs text-gray-5 dark:text-gray-4">
-            <span>{{ activeComic.date }}</span>
+            <span :title="activeComic.date">{{ formattedDate }}</span>
             <n-tooltip :disabled="!getTagTooltip('type', activeComic.type)">
               <template #trigger>
                 <n-button
@@ -432,6 +466,11 @@ async function showComicFileInFileManager() {
               ">
               {{ activeComic.languageLocalname }}
             </n-button>
+            <span
+              v-if="isInHistory && !activeComic.comicDownloadDir"
+              class="px-2 py-0.5 rounded bg-sky-500/16 text-sky-700 dark:text-sky-300 font-medium">
+              {{ t('common.ever_downloaded') }}
+            </span>
           </div>
 
           <div v-if="activeComic.languages.length > 0" class="flex flex-col gap-1 mt-auto">
@@ -454,7 +493,7 @@ async function showComicFileInFileManager() {
       </div>
 
       <!-- Structured Metadata Tags -->
-      <div class="flex flex-col gap-2.5 text-sm">
+      <div class="flex flex-col gap-2.5 text-sm p-4 rounded-2xl border border-black/[0.07] dark:border-white/[0.07] bg-white dark:bg-[#1C1E24]">
         <div v-if="activeComic.artists.length > 0" class="flex items-start gap-2">
           <span class="text-xs text-gray-5 dark:text-gray-4 w-12 shrink-0 pt-0.5">{{ t('common.artist') }}</span>
           <div class="flex flex-wrap gap-1">
@@ -554,11 +593,16 @@ async function showComicFileInFileManager() {
               :key="index"
               :disabled="!getTagTooltip(getTagNamespace(female, male), tag)">
               <template #trigger>
-                <n-button
-                  round
-                  :color="female !== 0 ? '#E879A9' : male !== 0 ? '#5AA2F0' : undefined"
-                  :secondary="female === 0 && male === 0"
-                  size="tiny"
+                <button
+                  type="button"
+                  class="px-2 py-0.5 rounded-full text-11px font-medium border cursor-pointer transition-colors leading-tight"
+                  :class="
+                    female !== 0
+                      ? 'bg-pink-500/12 text-pink-700 dark:text-pink-300 border-pink-500/20 hover:bg-pink-500/22'
+                      : male !== 0
+                        ? 'bg-sky-500/12 text-sky-700 dark:text-sky-300 border-sky-500/20 hover:bg-sky-500/22'
+                        : 'bg-black/[0.045] dark:bg-white/[0.06] text-gray-7 dark:text-gray-3 border-transparent hover:bg-black/10 dark:hover:bg-white/12'
+                  "
                   @click="search(`${getTagNamespace(female, male)}:${tag.replace(/\s+/g, '_')}`, 1)"
                   @mousedown.middle.prevent
                   @auxclick.middle="
@@ -568,7 +612,7 @@ async function showComicFileInFileManager() {
                     })
                   ">
                   {{ translateTag(getTagNamespace(female, male), tag).name }}
-                </n-button>
+                </button>
               </template>
               {{ getTagTooltip(getTagNamespace(female, male), tag) }}
             </n-tooltip>
@@ -577,7 +621,9 @@ async function showComicFileInFileManager() {
       </div>
 
       <!-- Page Preview Grid -->
-      <div v-if="activeComic.files.length > 0" class="flex flex-col gap-2">
+      <div
+        v-if="activeComic.files.length > 0"
+        class="flex flex-col gap-2.5 p-4 rounded-2xl border border-black/[0.07] dark:border-white/[0.07] bg-white dark:bg-[#1C1E24]">
         <div class="flex items-center justify-between">
           <div class="font-semibold text-sm">{{ t('comic_pane.preview_pages') }}</div>
           <span class="text-xs text-gray-5 dark:text-gray-4">

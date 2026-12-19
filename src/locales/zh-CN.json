@@ -23,7 +23,16 @@
     "go_back": "后退 (鼠标侧键)",
     "go_forward": "前进 (鼠标侧键)",
     "search_tab_title": "搜索",
-    "middle_click_tip": "中键可后台新开标签页"
+    "middle_click_tip": "中键可后台新开标签页",
+    "everything_exact": "NAS/本地已有 ({count})",
+    "everything_similar": "疑似重复 ({count})",
+    "ever_downloaded": "曾下载过",
+    "search_in_everything": "用 Everything 搜索",
+    "everything_matches_title": "Everything 找到的匹配文件",
+    "everything_click_to_reveal": "点击定位到文件",
+    "remove_history": "移除记录",
+    "history_search_placeholder": "筛选历史标题 / ID / 作者...",
+    "history_empty": "暂无下载历史"
   },
   "app_content": {
     "save_config_success": "保存配置成功",
@@ -59,6 +68,11 @@
     "no_proxy": "直连",
     "custom_proxy": "自定义",
     "open_config_directory": "打开配置目录",
+    "everything_dedup": "Everything 自动查重",
+    "everything_status": "Everything 状态",
+    "everything_connected": "已连接 es.exe",
+    "everything_unavailable": "未检测到运行中的 Everything / es.exe",
+    "everything_recheck": "重新检测",
     "directory_format": {
       "name": "命名格式",
       "directory_level_tips": "可用斜杠 {slash} 划分目录层级，最终自动保存为 {'{'}ID{'}'} 名称.cbz",
@@ -156,5 +170,32 @@
     "quick_download": "一键下载",
     "resume_download": "继续下载",
     "download_again": "重新下载"
+  },
+  "everything_panel": {
+    "tab_name": "Everything 查重",
+    "search_placeholder": "划词或输入关键词在 NAS / 本地检索...",
+    "search_btn": "检索",
+    "archives_only": "仅压缩包/PDF",
+    "connected": "es.exe 已连接",
+    "unavailable": "未检测到 es.exe",
+    "open_external": "外部窗口",
+    "selection_search": "Everything 查重",
+    "no_matches": "未找到匹配文件",
+    "empty_hint": "划词选中任意标题文字，点击浮动按钮即可查重",
+    "result_count": "找到 {count} 个文件",
+    "right_click_hint": "双击打开 / 右键管理",
+    "menu_open": "打开文件",
+    "menu_reveal": "在资源管理器中定位",
+    "menu_copy_path": "复制文件路径",
+    "menu_copy_name": "复制文件名",
+    "menu_rename": "重命名",
+    "menu_recycle": "移至回收站",
+    "menu_delete_permanent": "永久删除",
+    "confirm_recycle_title": "确认移至回收站？",
+    "confirm_delete_title": "确认永久删除？（不可恢复）",
+    "copied": "已复制",
+    "copy_failed": "复制失败",
+    "renamed": "重命名成功",
+    "deleted": "已删除"
   }
 }

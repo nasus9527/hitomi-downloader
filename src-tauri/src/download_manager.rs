@@ -26,6 +26,7 @@ use crate::{
     config::Config,
     events::{DownloadSpeedEvent, DownloadTaskEvent},
     extensions::AnyhowErrorToStringChain,
+    history::DownloadHistory,
     hitomi::{image_url_from_image, Ext},
     hitomi_client::HitomiClient,
     types::{Comic, ComicInfo, DownloadFormat},
@@ -295,6 +296,9 @@ impl DownloadTask {
             self.emit_download_task_update_event();
 
             return;
+        }
+        if let Err(err) = self.app.state::<DownloadHistory>().upsert(&self.comic) {
+            tracing::warn!("Failed to record download history for `{comic_title}`: {err}");
         }
         tracing::info!(id, comic_title, "Comic downloaded and packed to CBZ successfully");
 

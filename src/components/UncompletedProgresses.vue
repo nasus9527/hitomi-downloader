@@ -224,29 +224,41 @@ function stateToColorClass(state: DownloadTaskState) {
 <template>
   <SelectionArea
     ref="selectionAreaRef"
-    class="h-full flex flex-col selection-container box-border px-2"
+    class="h-full flex flex-col selection-container box-border p-2.5 gap-2"
     :options="{ selectables: '.selectable', features: { deselectOnBlur: true } }"
     @contextmenu="showDropdown"
     @move="updateSelectedIds"
     @start="unselectAll">
-    <span class="ml-auto select-none">{{ t('uncompleted_progresses.usage_tips') }}</span>
-    <div class="h-full select-none">
+    <span v-if="uncompletedProgresses.length > 0" class="text-11px text-gray-4 ml-auto select-none px-0.5">
+      {{ t('uncompleted_progresses.usage_tips') }}
+    </span>
+    <div v-if="uncompletedProgresses.length === 0" class="flex-1 flex items-center justify-center p-4">
+      <n-empty size="small" :description="t('uncompleted_progresses.name')" />
+    </div>
+    <div v-else class="flex-1 select-none flex flex-col gap-2">
       <div
         v-for="[comicId, { state, comic, percentage, indicator }] in uncompletedProgresses"
         :key="comicId"
         ref="selectableRefs"
         :data-key="comicId"
         :class="[
-          'selectable p-3 m-1 mb-2 rounded-lg',
-          selectedIds.has(comicId) ? 'selected shadow-md' : 'hover:bg-gray-1 dark:hover:bg-white/10',
+          'selectable p-3 rounded-xl border transition-all cursor-pointer',
+          selectedIds.has(comicId)
+            ? 'selected border-indigo-400/70 shadow-sm'
+            : 'border-black/[0.07] dark:border-white/[0.07] bg-white dark:bg-[#1C1E24] hover:border-indigo-400/40',
         ]"
         @dblclick="() => onProgressDoubleClick(state, comicId)"
         @contextmenu="() => onProgressContextMenu(comicId)">
-        <div class="flex items-center" :title="comic.title">
-          <div class="text-ellipsis whitespace-nowrap overflow-hidden">{{ comic.title }}</div>
+        <div class="flex items-center gap-2 mb-1.5" :title="comic.title">
+          <div class="text-xs font-medium text-ellipsis whitespace-nowrap overflow-hidden flex-1">
+            {{ comic.title }}
+          </div>
+          <span class="px-1.5 py-0.2 rounded bg-amber-500/18 text-amber-700 dark:text-amber-300 text-10px font-bold shrink-0">
+            {{ comic.files.length }}P
+          </span>
         </div>
-        <div class="flex items-center" :title="comic.title">
-          <n-icon :class="[stateToColorClass(state), 'mr-2']" :size="22">
+        <div class="flex items-center gap-2" :title="comic.title">
+          <n-icon :class="[stateToColorClass(state), 'shrink-0']" :size="18">
             <PhCloudArrowDown v-if="state === 'Downloading'" />
             <PhClock v-else-if="state === 'Pending'" />
             <PhPause v-else-if="state === 'Paused'" />
@@ -279,10 +291,16 @@ function stateToColorClass(state: DownloadTaskState) {
 }
 
 .selection-container .selected {
-  @apply bg-[rgb(204,232,255)];
+  background-color: rgba(94, 106, 210, 0.14);
+}
+
+:global(html.dark) .selection-container .selected {
+  background-color: rgba(116, 128, 240, 0.22);
 }
 
 :global(.selection-area) {
-  @apply bg-[rgba(46,115,252,0.5)];
+  background-color: rgba(94, 106, 210, 0.22);
+  border: 1px solid rgba(94, 106, 210, 0.5);
+  border-radius: 6px;
 }
 </style>

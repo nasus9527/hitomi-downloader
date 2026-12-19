@@ -120,6 +120,27 @@ async function showConfigInFileManager() {
             </n-input-group>
           </template>
         </n-tooltip>
+        <div class="flex items-center justify-between gap-2 pt-1">
+          <span class="text-sm">{{ t('settings_dialog.everything_status') }}</span>
+          <div class="flex items-center gap-1.5">
+            <span
+              class="text-xs px-1.5 py-0.5 rounded"
+              :class="
+                store.everythingAvailable
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+              ">
+              {{
+                store.everythingAvailable
+                  ? t('settings_dialog.everything_connected')
+                  : t('settings_dialog.everything_unavailable')
+              }}
+            </span>
+            <n-button size="tiny" secondary @click="store.initEverything()">
+              {{ t('settings_dialog.everything_recheck') }}
+            </n-button>
+          </div>
+        </div>
         <n-button class="ml-auto mt-2" size="small" @click="showConfigInFileManager">
           {{ t('settings_dialog.open_config_directory') }}
         </n-button>

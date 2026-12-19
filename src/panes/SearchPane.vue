@@ -12,6 +12,7 @@ import {
   PhCompass,
   PhSparkle,
 } from '@phosphor-icons/vue'
+import appIcon from '../../src-tauri/icons/128x128.png'
 import { appendFilterTags, parseHitomiInput } from '../utils/hitomiUrl.ts'
 import { loadTagTranslationDb, tagDbError, tagDbLoaded, tagDbLoading } from '../utils/tagTranslation.ts'
 import { BrowseSearchEntry } from '../types.ts'
@@ -374,23 +375,24 @@ defineExpose({ search })
 <template>
   <div class="h-full flex flex-col overflow-hidden">
     <!-- Top Omnibox + Quick Toolbar -->
-    <div class="px-3 pt-3 pb-2 flex flex-col gap-2 border-b border-black/6 dark:border-white/6 shrink-0">
+    <div class="px-4 pt-3 pb-2.5 flex flex-col gap-2 border-b border-black/6 dark:border-white/6 bg-white dark:bg-[#17181E] shrink-0">
       <div class="flex items-center gap-2">
         <n-input
           ref="searchInputRef"
           v-model:value="searchInput"
           size="medium"
           clearable
+          class="flex-1"
           :placeholder="t('search_pane.omnibox_placeholder')"
           @keyup="handleSearchInputKeyup"
           @keydown="handleSearchInputKeydown">
           <template #prefix>
-            <n-icon size="17" class="opacity-60 mr-1">
+            <n-icon size="17" class="opacity-55 mr-1">
               <PhMagnifyingGlass />
             </n-icon>
           </template>
         </n-input>
-        <n-button type="primary" size="medium" :loading="isCurrentTabLoading" @click="search(searchInput.trim(), 1)">
+        <n-button type="primary" size="medium" class="px-4" :loading="isCurrentTabLoading" @click="search(searchInput.trim(), 1)">
           {{ t('search_pane.name') }}
         </n-button>
       </div>
@@ -437,21 +439,15 @@ defineExpose({ search })
           {{ t('search_pane.filter_settings') }}
         </n-button>
 
-        <div class="flex items-center gap-1.5 ml-auto">
-          <span class="text-gray-5 dark:text-gray-4">{{ t('search_pane.auto_filter') }}</span>
-          <n-switch size="small" v-model:value="store.autoFilterEnabled" />
-        </div>
-      </div>
+        <div class="h-3.5 w-[1px] bg-black/10 dark:bg-white/10 mx-0.5 hidden sm:block" />
 
-      <div v-if="store.searchPresets.length > 0" class="flex flex-wrap items-center gap-1">
-        <span class="text-11px text-gray-4 mr-0.5">{{ t('search_pane.presets_label') }}</span>
         <n-tooltip v-for="preset in store.searchPresets" :key="preset.id" trigger="hover">
           <template #trigger>
             <n-tag
               size="small"
               round
               closable
-              class="cursor-pointer"
+              class="cursor-pointer transition-transform active:scale-97"
               type="info"
               :bordered="false"
               @click="search(preset.query, 1, { skipAutoFilter: true })"
@@ -463,18 +459,23 @@ defineExpose({ search })
           </template>
           {{ preset.query }}
         </n-tooltip>
+
+        <div class="flex items-center gap-1.5 ml-auto pl-2">
+          <span class="text-gray-5 dark:text-gray-4">{{ t('search_pane.auto_filter') }}</span>
+          <n-switch size="small" v-model:value="store.autoFilterEnabled" />
+        </div>
       </div>
     </div>
 
     <!-- Search Results -->
-    <div v-if="isCurrentTabLoading && !currentSearchResult" class="flex-1 flex items-center justify-center">
+    <div v-if="isCurrentTabLoading && !currentSearchResult" class="flex-1 flex items-center justify-center bg-[#F4F5F7] dark:bg-[#111215]">
       <n-spin size="large" />
     </div>
 
     <div
       v-else-if="currentSearchResult !== undefined"
       ref="comicCardContainerRef"
-      class="flex-1 overflow-auto p-3 flex flex-col gap-2.5"
+      class="flex-1 overflow-auto p-3.5 flex flex-col gap-2.5 bg-[#F4F5F7] dark:bg-[#111215]"
       @scroll="handleScroll">
       <comic-card
         v-for="(comic, index) in currentSearchResult.comics"
@@ -483,33 +484,68 @@ defineExpose({ search })
         v-model:comic="currentSearchResult.comics[index]" />
     </div>
 
-    <div v-else class="flex-1 flex flex-col items-center justify-center gap-3 text-gray-4 px-6 text-center select-none">
-      <div class="w-14 h-14 rounded-2xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center">
-        <n-icon size="28">
-          <PhSparkle />
-        </n-icon>
+    <!-- Polished Start Page -->
+    <div
+      v-else
+      class="flex-1 flex flex-col items-center justify-center p-6 bg-[#F4F5F7] dark:bg-[#111215] select-none overflow-auto">
+      <div
+        class="w-full max-w-460px p-6 rounded-2xl border border-black/8 dark:border-white/8 bg-white dark:bg-[#1C1E24] shadow-[0_8px_30px_rgba(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgba(0,0,0,0.28)] flex flex-col items-center gap-4 text-center">
+        <img :src="appIcon" alt="" class="w-14 h-14 rounded-2xl shadow-sm" />
+        <div class="flex flex-col gap-1">
+          <div class="text-lg font-bold tracking-tight">Hitomi Downloader</div>
+          <div class="text-xs text-gray-5 dark:text-gray-4 leading-relaxed">
+            {{ t('search_pane.omnibox_placeholder') }}
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-center gap-2 w-full pt-1">
+          <n-button type="primary" size="small" @click="browseDefault(false)">
+            <template #icon>
+              <n-icon size="15">
+                <PhCompass />
+              </n-icon>
+            </template>
+            {{ t('search_pane.default_browse') }}
+          </n-button>
+          <n-button
+            v-for="preset in store.searchPresets"
+            :key="preset.id"
+            size="small"
+            secondary
+            @click="search(preset.query, 1, { skipAutoFilter: true })"
+            @mousedown.middle.prevent
+            @auxclick.middle.stop="search(preset.query, 1, { skipAutoFilter: true, newTab: true, activate: false })">
+            <template #icon>
+              <n-icon size="14">
+                <PhSparkle />
+              </n-icon>
+            </template>
+            {{ preset.name }}
+          </n-button>
+        </div>
+
+        <div class="w-full h-[1px] bg-black/6 dark:bg-white/6 my-0.5" />
+
+        <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-11px text-gray-4">
+          <span>{{ t('common.go_back') }} / {{ t('common.go_forward') }}</span>
+          <span>·</span>
+          <span>{{ t('common.middle_click_tip') }}</span>
+          <span>·</span>
+          <span>{{ t('everything_panel.empty_hint') }}</span>
+        </div>
       </div>
-      <div class="text-sm font-medium text-gray-6 dark:text-gray-3">{{ t('search_pane.omnibox_placeholder') }}</div>
-      <n-button type="primary" secondary size="small" @click="browseDefault(false)">
-        <template #icon>
-          <n-icon size="15">
-            <PhCompass />
-          </n-icon>
-        </template>
-        {{ t('search_pane.default_browse') }}
-      </n-button>
     </div>
 
     <!-- Pagination Footer -->
     <div
       v-if="currentSearchResult !== undefined"
-      class="px-3 py-2 border-t border-black/6 dark:border-white/6 flex items-center justify-between gap-2 flex-wrap shrink-0">
+      class="px-4 py-2 border-t border-black/6 dark:border-white/6 bg-white dark:bg-[#17181E] flex items-center justify-between gap-2 flex-wrap shrink-0">
       <n-pagination
         size="small"
         :page-count="currentSearchResult.totalPage"
         :page="currentPage"
         @update:page="handlePageChange" />
-      <span class="text-xs text-gray-5 dark:text-gray-4 whitespace-nowrap">
+      <span class="px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/8 text-xs text-gray-6 dark:text-gray-3 font-medium whitespace-nowrap">
         {{ t('search_pane.total_results', { count: currentSearchResult.ids.length }) }}
       </span>
     </div>
