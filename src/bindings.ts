@@ -231,7 +231,7 @@ logEvent: "log-event"
 
 export type Comic = { id: number; title: string; japaneseTitle: string; language: string; languageLocalname: string; type: string; date: string; artists: string[]; groups: string[]; parodys: string[]; tags: Tag[]; related: number[]; languages: Language[]; characters: string[]; sceneIndexes: number[]; files: GalleryFiles[]; coverUrl: string; isDownloaded?: boolean | null; comicDownloadDir?: string | null }
 export type CommandError = { err_title: string; err_message: string }
-export type Config = { downloadDir: string; exportDir: string; enableFileLogger: boolean; downloadFormat: DownloadFormat; dirFmt: string; proxyHost: string; proxyMode: ProxyMode; proxyPort: number }
+export type Config = { downloadDir: string; exportDir: string; enableFileLogger: boolean; downloadFormat: DownloadFormat; dirFmt: string; proxyHost: string; proxyMode: ProxyMode; proxyPort: number; comicConcurrency: number; imgConcurrency: number }
 export type DownloadFormat = "Webp" | "Avif"
 export type DownloadHistoryRecord = { id: number; title: string; artists: string[]; type: string; languageLocalname: string; pageCount: number; coverUrl: string; downloadedAt: string; cbzPath: string | null }
 export type EverythingSearchResultItem = { path: string; name: string; dir: string; isDir: boolean; size: number; modifiedAt: string }

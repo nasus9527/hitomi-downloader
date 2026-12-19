@@ -17,7 +17,7 @@ use specta::Type;
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 use tokio::{
-    sync::{watch, Semaphore, SemaphorePermit},
+    sync::{watch, OwnedSemaphorePermit, Semaphore},
     task::JoinSet,
 };
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
@@ -44,8 +44,8 @@ use crate::{
 #[derive(Clone)]
 pub struct DownloadManager {
     app: AppHandle,
-    comic_sem: Arc<Semaphore>,
-    img_sem: Arc<Semaphore>,
+    comic_sem: Arc<RwLock<Arc<Semaphore>>>,
+    img_sem: Arc<RwLock<Arc<Semaphore>>>,
     byte_per_sec: Arc<AtomicU64>,
     download_tasks: Arc<RwLock<HashMap<i32, DownloadTask>>>,
 }
@@ -62,10 +62,19 @@ pub enum DownloadTaskState {
 
 impl DownloadManager {
     pub fn new(app: &AppHandle) -> Self {
+        let (comic_concurrency, img_concurrency) = {
+            let config = app.state::<RwLock<Config>>();
+            let config = config.read();
+            (
+                config.comic_concurrency.clamp(1, 6),
+                config.img_concurrency.clamp(2, 24),
+            )
+        };
+
         let manager = DownloadManager {
             app: app.clone(),
-            comic_sem: Arc::new(Semaphore::new(2)),
-            img_sem: Arc::new(Semaphore::new(4)),
+            comic_sem: Arc::new(RwLock::new(Arc::new(Semaphore::new(comic_concurrency)))),
+            img_sem: Arc::new(RwLock::new(Arc::new(Semaphore::new(img_concurrency)))),
             byte_per_sec: Arc::new(AtomicU64::new(0)),
             download_tasks: Arc::new(RwLock::new(HashMap::new())),
         };
@@ -73,6 +82,18 @@ impl DownloadManager {
         tauri::async_runtime::spawn(manager.clone().emit_download_speed_loop());
 
         manager
+    }
+
+    pub fn reload_concurrency(&self, comic_concurrency: usize, img_concurrency: usize) {
+        let comic_concurrency = comic_concurrency.clamp(1, 6);
+        let img_concurrency = img_concurrency.clamp(2, 24);
+        *self.comic_sem.write() = Arc::new(Semaphore::new(comic_concurrency));
+        *self.img_sem.write() = Arc::new(Semaphore::new(img_concurrency));
+        tracing::info!(
+            comic_concurrency,
+            img_concurrency,
+            "Reloaded download concurrency limits"
+        );
     }
 
     pub fn create_download_task(&self, comic: Comic) -> anyhow::Result<()> {
@@ -286,8 +307,17 @@ impl DownloadTask {
 
             return;
         }
-        // all images of this comic are downloaded successfully, pack directly into `{id} <name>.cbz` and remove temp images
-        if let Err(err) = self.pack_to_cbz(&temp_download_dir) {
+        // all images of this comic are downloaded successfully, pack directly into `{id} <name>.cbz` on a blocking thread
+        let comic_for_pack = self.comic.clone();
+        let temp_dir_for_pack = temp_download_dir.clone();
+        let pack_result = tokio::task::spawn_blocking(move || {
+            pack_to_cbz_blocking(&comic_for_pack, &temp_dir_for_pack)
+        })
+        .await
+        .context("CBZ packing task panicked")
+        .and_then(|res| res);
+
+        if let Err(err) = pack_result {
             let err_title = format!("Failed to pack CBZ for `{comic_title}`");
             let string_chain = err.to_string_chain();
             tracing::error!(err_title, message = string_chain);
@@ -402,9 +432,9 @@ impl DownloadTask {
         Ok(())
     }
 
-    async fn acquire_comic_permit<'a>(
-        &'a self,
-        permit: &mut Option<SemaphorePermit<'a>>,
+    async fn acquire_comic_permit(
+        &self,
+        permit: &mut Option<OwnedSemaphorePermit>,
     ) -> ControlFlow<()> {
         let id = self.comic.id;
         let comic_title = &self.comic.title;
@@ -417,26 +447,24 @@ impl DownloadTask {
             // If there is a permit, use it directly
             Some(permit) => Some(permit),
             // If there is no permit, get the permit
-            None => match self
-                .download_manager
-                .comic_sem
-                .acquire()
-                .await
-                .map_err(anyhow::Error::from)
-            {
-                Ok(permit) => Some(permit),
-                Err(err) => {
-                    let err_title =
-                        format!("Failed to get the permit to download the comic `{comic_title}`");
-                    let string_chain = err.to_string_chain();
-                    tracing::error!(err_title, message = string_chain);
+            None => {
+                let sem = self.download_manager.comic_sem.read().clone();
+                match sem.acquire_owned().await.map_err(anyhow::Error::from) {
+                    Ok(permit) => Some(permit),
+                    Err(err) => {
+                        let err_title = format!(
+                            "Failed to get the permit to download the comic `{comic_title}`"
+                        );
+                        let string_chain = err.to_string_chain();
+                        tracing::error!(err_title, message = string_chain);
 
-                    self.set_state(DownloadTaskState::Failed);
-                    self.emit_download_task_update_event();
+                        self.set_state(DownloadTaskState::Failed);
+                        self.emit_download_task_update_event();
 
-                    return ControlFlow::Break(());
+                        return ControlFlow::Break(());
+                    }
                 }
-            },
+            }
         };
         // If the current task state is not `Pending`, the task state will not be set to `Downloading`
         if *self.state_sender.borrow() != DownloadTaskState::Pending {
@@ -456,9 +484,9 @@ impl DownloadTask {
         ControlFlow::Continue(())
     }
 
-    fn handle_state_change<'a>(
-        &'a self,
-        permit: &mut Option<SemaphorePermit<'a>>,
+    fn handle_state_change(
+        &self,
+        permit: &mut Option<OwnedSemaphorePermit>,
         state_receiver: &mut watch::Receiver<DownloadTaskState>,
     ) -> ControlFlow<()> {
         let id = self.comic.id;
@@ -514,109 +542,109 @@ impl DownloadTask {
         .emit(&self.app);
     }
 
-    /// Pack downloaded temp images and `ComicInfo.xml` into a `.cbz` archive (Stored, streamed),
-    /// then remove the temporary image directory so only the `.cbz` file remains.
-    fn pack_to_cbz(&self, temp_download_dir: &Path) -> anyhow::Result<()> {
-        let comic_title = &self.comic.title;
-        let cbz_path = self
-            .comic
-            .comic_download_dir
-            .clone()
-            .context("`comic_download_dir` is None")?;
+}
 
-        let parent = cbz_path.parent().context(format!(
-            "Failed to get parent directory of `{}`",
-            cbz_path.display()
+/// Pack downloaded temp images and `ComicInfo.xml` into a `.cbz` archive (Stored, streamed),
+/// then remove the temporary image directory so only the `.cbz` file remains.
+fn pack_to_cbz_blocking(comic: &Comic, temp_download_dir: &Path) -> anyhow::Result<()> {
+    let comic_title = &comic.title;
+    let cbz_path = comic
+        .comic_download_dir
+        .clone()
+        .context("`comic_download_dir` is None")?;
+
+    let parent = cbz_path.parent().context(format!(
+        "Failed to get parent directory of `{}`",
+        cbz_path.display()
+    ))?;
+    std::fs::create_dir_all(parent).context(format!(
+        "Failed to create directory `{}`",
+        parent.display()
+    ))?;
+
+    let packing_path = parent.join(format!(".packing-{}.cbz", comic.id));
+
+    let pack_result = (|| -> anyhow::Result<()> {
+        let zip_file = std::fs::File::create(&packing_path).context(format!(
+            "Failed to create `{}`",
+            packing_path.display()
         ))?;
-        std::fs::create_dir_all(parent).context(format!(
-            "Failed to create directory `{}`",
-            parent.display()
-        ))?;
+        let mut zip_writer = ZipWriter::new(zip_file);
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
 
-        let packing_path = parent.join(format!(".packing-{}.cbz", self.comic.id));
+        let cfg = yaserde::ser::Config {
+            perform_indent: true,
+            ..Default::default()
+        };
+        let comic_info = ComicInfo::from(comic.clone());
+        let comic_info_xml =
+            yaserde::ser::to_string_with_config(&comic_info, &cfg).map_err(|err_msg| {
+                anyhow!("`{comic_title}` failed to serialize `ComicInfo.xml`: {err_msg}")
+            })?;
 
-        let pack_result = (|| -> anyhow::Result<()> {
-            let zip_file = std::fs::File::create(&packing_path).context(format!(
-                "Failed to create `{}`",
-                packing_path.display()
-            ))?;
-            let mut zip_writer = ZipWriter::new(zip_file);
-            let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        zip_writer
+            .start_file("ComicInfo.xml", options)
+            .context("Failed to start `ComicInfo.xml` entry in CBZ")?;
+        zip_writer
+            .write_all(comic_info_xml.as_bytes())
+            .context("Failed to write `ComicInfo.xml` into CBZ")?;
 
-            let cfg = yaserde::ser::Config {
-                perform_indent: true,
-                ..Default::default()
-            };
-            let comic_info = ComicInfo::from(self.comic.as_ref().clone());
-            let comic_info_xml = yaserde::ser::to_string_with_config(&comic_info, &cfg)
-                .map_err(|err_msg| {
-                    anyhow!("`{comic_title}` failed to serialize `ComicInfo.xml`: {err_msg}")
-                })?;
-
-            zip_writer
-                .start_file("ComicInfo.xml", options)
-                .context("Failed to start `ComicInfo.xml` entry in CBZ")?;
-            zip_writer
-                .write_all(comic_info_xml.as_bytes())
-                .context("Failed to write `ComicInfo.xml` into CBZ")?;
-
-            let mut image_paths: Vec<PathBuf> = std::fs::read_dir(temp_download_dir)
-                .context(format!(
-                    "Failed to read temp download directory `{}`",
-                    temp_download_dir.display()
-                ))?
-                .filter_map(Result::ok)
-                .map(|entry| entry.path())
-                .filter(|path| path.is_file())
-                .collect();
-
-            image_paths.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
-
-            for img_path in image_paths {
-                let file_name = img_path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .context(format!("Invalid file name `{}`", img_path.display()))?;
-                zip_writer
-                    .start_file(file_name, options)
-                    .context(format!("Failed to add `{file_name}` to CBZ"))?;
-                let mut file = std::fs::File::open(&img_path)
-                    .context(format!("Failed to open `{}`", img_path.display()))?;
-                std::io::copy(&mut file, &mut zip_writer)
-                    .context(format!("Failed to copy `{file_name}` into CBZ"))?;
-            }
-
-            zip_writer
-                .finish()
-                .context("Failed to finalize CBZ archive")?;
-            Ok(())
-        })();
-
-        if let Err(err) = pack_result {
-            let _ = std::fs::remove_file(&packing_path);
-            return Err(err);
-        }
-
-        if cbz_path.exists() {
-            std::fs::remove_file(&cbz_path)
-                .context(format!("Failed to remove existing `{}`", cbz_path.display()))?;
-        }
-
-        std::fs::rename(&packing_path, &cbz_path).context(format!(
-            "Failed to rename `{}` to `{}`",
-            packing_path.display(),
-            cbz_path.display()
-        ))?;
-
-        if let Err(err) = std::fs::remove_dir_all(temp_download_dir) {
-            tracing::warn!(
-                "Failed to remove temp download directory `{}` after packing CBZ: {err}",
+        let mut image_paths: Vec<PathBuf> = std::fs::read_dir(temp_download_dir)
+            .context(format!(
+                "Failed to read temp download directory `{}`",
                 temp_download_dir.display()
-            );
+            ))?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file())
+            .collect();
+
+        image_paths.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+
+        for img_path in image_paths {
+            let file_name = img_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .context(format!("Invalid file name `{}`", img_path.display()))?;
+            zip_writer
+                .start_file(file_name, options)
+                .context(format!("Failed to add `{file_name}` to CBZ"))?;
+            let mut file = std::fs::File::open(&img_path)
+                .context(format!("Failed to open `{}`", img_path.display()))?;
+            std::io::copy(&mut file, &mut zip_writer)
+                .context(format!("Failed to copy `{file_name}` into CBZ"))?;
         }
 
+        zip_writer
+            .finish()
+            .context("Failed to finalize CBZ archive")?;
         Ok(())
+    })();
+
+    if let Err(err) = pack_result {
+        let _ = std::fs::remove_file(&packing_path);
+        return Err(err);
     }
+
+    if cbz_path.exists() {
+        std::fs::remove_file(&cbz_path)
+            .context(format!("Failed to remove existing `{}`", cbz_path.display()))?;
+    }
+
+    std::fs::rename(&packing_path, &cbz_path).context(format!(
+        "Failed to rename `{}` to `{}`",
+        packing_path.display(),
+        cbz_path.display()
+    ))?;
+
+    if let Err(err) = std::fs::remove_dir_all(temp_download_dir) {
+        tracing::warn!(
+            "Failed to remove temp download directory `{}` after packing CBZ: {err}",
+            temp_download_dir.display()
+        );
+    }
+
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -708,8 +736,11 @@ impl DownloadImgTask {
         };
 
         tracing::trace!(id, comic_title, url, "Image downloaded to memory");
-        // save image
-        if let Err(err) = std::fs::write(&save_path, &img_data).map_err(anyhow::Error::from) {
+        // save image asynchronously so Tokio worker threads stay responsive
+        if let Err(err) = tokio::fs::write(&save_path, &img_data)
+            .await
+            .map_err(anyhow::Error::from)
+        {
             let err_title = format!("Failed to save image `{}`", save_path.display());
             let string_chain = err.to_string_chain();
             tracing::error!(err_title, message = string_chain);
@@ -735,9 +766,9 @@ impl DownloadImgTask {
         self.download_task.emit_download_task_update_event();
     }
 
-    async fn acquire_img_permit<'a>(
-        &'a self,
-        permit: &mut Option<SemaphorePermit<'a>>,
+    async fn acquire_img_permit(
+        &self,
+        permit: &mut Option<OwnedSemaphorePermit>,
     ) -> ControlFlow<()> {
         let url = &self.url;
         let id = self.download_task.comic.id;
@@ -749,29 +780,27 @@ impl DownloadImgTask {
             // If there is a permit, use it directly
             Some(permit) => Some(permit),
             // If there is no permit, get the permit
-            None => match self
-                .download_manager
-                .img_sem
-                .acquire()
-                .await
-                .map_err(anyhow::Error::from)
-            {
-                Ok(permit) => Some(permit),
-                Err(err) => {
-                    let err_title =
-                        format!("Failed to get the permit to download the image `{comic_title}`");
-                    let string_chain = err.to_string_chain();
-                    tracing::error!(err_title, message = string_chain);
-                    return ControlFlow::Break(());
+            None => {
+                let sem = self.download_manager.img_sem.read().clone();
+                match sem.acquire_owned().await.map_err(anyhow::Error::from) {
+                    Ok(permit) => Some(permit),
+                    Err(err) => {
+                        let err_title = format!(
+                            "Failed to get the permit to download the image `{comic_title}`"
+                        );
+                        let string_chain = err.to_string_chain();
+                        tracing::error!(err_title, message = string_chain);
+                        return ControlFlow::Break(());
+                    }
                 }
-            },
+            }
         };
         ControlFlow::Continue(())
     }
 
-    fn handle_state_change<'a>(
-        &'a self,
-        permit: &mut Option<SemaphorePermit<'a>>,
+    fn handle_state_change(
+        &self,
+        permit: &mut Option<OwnedSemaphorePermit>,
         state_receiver: &mut watch::Receiver<DownloadTaskState>,
     ) -> ControlFlow<()> {
         let url = &self.url;

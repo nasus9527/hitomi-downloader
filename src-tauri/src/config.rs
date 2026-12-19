@@ -17,6 +17,8 @@ pub struct Config {
     pub proxy_host: String,
     pub proxy_mode: ProxyMode,
     pub proxy_port: u16,
+    pub comic_concurrency: usize,
+    pub img_concurrency: usize,
 }
 
 impl Config {
@@ -81,6 +83,8 @@ impl Config {
             proxy_mode: ProxyMode::System,
             proxy_host: "127.0.0.1".to_string(),
             proxy_port: 7890,
+            comic_concurrency: 3,
+            img_concurrency: 10,
         }
     }
 }

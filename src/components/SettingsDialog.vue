@@ -41,6 +41,29 @@ async function showConfigInFileManager() {
             </template>
           </n-tooltip>
         </n-radio-group>
+        <div class="flex flex-col gap-1">
+          <div class="flex items-center gap-3">
+            <div class="flex items-center gap-1.5 flex-1">
+              <span class="text-xs whitespace-nowrap">{{ t('settings_dialog.comic_concurrency') }}</span>
+              <n-input-number
+                v-model:value="store.config.comicConcurrency"
+                size="small"
+                :min="1"
+                :max="6"
+                class="w-full" />
+            </div>
+            <div class="flex items-center gap-1.5 flex-1">
+              <span class="text-xs whitespace-nowrap">{{ t('settings_dialog.img_concurrency') }}</span>
+              <n-input-number
+                v-model:value="store.config.imgConcurrency"
+                size="small"
+                :min="2"
+                :max="24"
+                class="w-full" />
+            </div>
+          </div>
+          <span class="text-11px text-gray-4">{{ t('settings_dialog.concurrency_tip') }}</span>
+        </div>
         <n-radio-group class="flex gap-2" v-model:value="store.config.proxyMode">
           {{ t('settings_dialog.proxy_mode') }}
           <n-radio value="System">{{ t('settings_dialog.system_proxy') }}</n-radio>

@@ -291,12 +291,17 @@ fn create_api_client(app: &AppHandle) -> ClientWithMiddleware {
 
 fn create_img_client(app: &AppHandle) -> ClientWithMiddleware {
     let retry_policy = ExponentialBackoff::builder()
-        .base(1)
+        .base(2)
+        .retry_bounds(Duration::from_millis(300), Duration::from_secs(5))
         .jitter(Jitter::Bounded)
-        .build_with_max_retries(20);
+        .build_with_max_retries(15);
 
     let client = reqwest::ClientBuilder::new()
         .set_proxy(app, "img_client")
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(25))
+        .tcp_nodelay(true)
+        .pool_max_idle_per_host(24)
         .build()
         .unwrap();
 
@@ -308,6 +313,10 @@ fn create_img_client(app: &AppHandle) -> ClientWithMiddleware {
 fn create_cover_client(app: &AppHandle) -> Client {
     reqwest::ClientBuilder::new()
         .set_proxy(app, "cover_client")
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(20))
+        .tcp_nodelay(true)
+        .pool_max_idle_per_host(16)
         .build()
         .unwrap()
 }

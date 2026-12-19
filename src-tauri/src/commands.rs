@@ -43,16 +43,25 @@ pub fn get_config(config: State<RwLock<Config>>) -> Config {
 pub fn save_config(
     app: AppHandle,
     hitomi_client: State<HitomiClient>,
+    download_manager: State<DownloadManager>,
     config_state: State<RwLock<Config>>,
-    config: Config,
+    mut config: Config,
 ) -> CommandResult<()> {
-    let proxy_changed = {
+    config.comic_concurrency = config.comic_concurrency.clamp(1, 6);
+    config.img_concurrency = config.img_concurrency.clamp(2, 24);
+
+    let (proxy_changed, concurrency_changed) = {
         let config_state = config_state.read();
-        config_state.proxy_mode != config.proxy_mode
+        let proxy_changed = config_state.proxy_mode != config.proxy_mode
             || config_state.proxy_host != config.proxy_host
-            || config_state.proxy_port != config.proxy_port
+            || config_state.proxy_port != config.proxy_port;
+        let concurrency_changed = config_state.comic_concurrency != config.comic_concurrency
+            || config_state.img_concurrency != config.img_concurrency;
+        (proxy_changed, concurrency_changed)
     };
 
+    let comic_concurrency = config.comic_concurrency;
+    let img_concurrency = config.img_concurrency;
     let enable_file_logger = config.enable_file_logger;
     let enable_file_logger_changed = config_state
         .read()
@@ -71,6 +80,10 @@ pub fn save_config(
 
     if proxy_changed {
         hitomi_client.reload_client();
+    }
+
+    if concurrency_changed {
+        download_manager.reload_concurrency(comic_concurrency, img_concurrency);
     }
 
     if enable_file_logger_changed {
